@@ -14,6 +14,9 @@ import java.net.URLEncoder
 
 enum class ShareOutcome { ACCEPTED, REJECTED, FAILED }
 
+/** 接收端主动取消或发送端中止时抛出，用于中断下载并标记为已取消 */
+class DownloadCancelledException : Exception("传输已取消")
+
 data class PingResult(
     val id: String,
     val name: String,
@@ -112,20 +115,30 @@ object ShareClient {
         }
     }
 
-    /** 下载文件，返回写入字节数；onProgress(done, total) */
+    /**
+     * 下载文件，返回写入字节数；onProgress(done, total)。
+     * sid 为所属会话 id（发送端据此上报该会话的文件进度）；shouldCancel 返回 true 时立即中断并抛 DownloadCancelledException。
+     * 发送端标记取消后返回 HTTP 410，同样抛 DownloadCancelledException。
+     */
     fun download(
         host: String,
         port: Int,
         token: String,
         dest: File,
+        sid: String? = null,
+        shouldCancel: () -> Boolean = { false },
         onProgress: (Long, Long) -> Unit
     ): Long {
-        val conn = (URL("http://$host:$port/api/file/$token").openConnection() as HttpURLConnection).apply {
+        if (shouldCancel()) throw DownloadCancelledException()
+        val url = "http://$host:$port/api/file/$token" + if (sid != null) "?sid=$sid" else ""
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
-            readTimeout = 60_000
+            // 较短读超时：取消/对端中止时能更快从阻塞的 read 中退出并检测取消标记
+            readTimeout = 1500
             requestMethod = "GET"
         }
         try {
+            if (conn.responseCode == 410) throw DownloadCancelledException()
             if (conn.responseCode != 200) throw RuntimeException("HTTP ${conn.responseCode}")
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: 0L
             dest.parentFile?.mkdirs()
@@ -133,9 +146,19 @@ object ShareClient {
             conn.inputStream.use { inp ->
                 FileOutputStream(dest).use { out ->
                     val buf = ByteArray(64 * 1024)
+                    var timeouts = 0
                     while (true) {
-                        val n = inp.read(buf)
+                        if (shouldCancel()) throw DownloadCancelledException()
+                        val n = try {
+                            inp.read(buf)
+                        } catch (_: java.net.SocketTimeoutException) {
+                            if (shouldCancel()) throw DownloadCancelledException()
+                            timeouts++
+                            if (timeouts > 40) throw RuntimeException("连接超时")
+                            continue
+                        }
                         if (n < 0) break
+                        timeouts = 0
                         out.write(buf, 0, n)
                         done += n
                         onProgress(done, total)
@@ -143,10 +166,45 @@ object ShareClient {
                     out.flush()
                 }
             }
+            if (shouldCancel()) throw DownloadCancelledException()
+            // 连接提前关闭（字节数不足）时：本地已取消则按取消处理，否则视为传输中断
+            if (total > 0 && done < total) {
+                if (shouldCancel()) throw DownloadCancelledException()
+                throw RuntimeException("传输中断")
+            }
             return done
         } finally {
             try {
                 conn.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** 通知对端取消某会话的单个文件或整个会话（发送端/接收端双向使用） */
+    fun cancel(host: String, port: Int, sid: String, token: String? = null, all: Boolean = false) {
+        if (host.isBlank() || port <= 0) return
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL("http://$host:$port/api/cancel").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2500
+                readTimeout = 2500
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            val body = JSONObject().apply {
+                put("sid", sid)
+                put("all", all)
+                if (token != null) put("token", token)
+            }.toString().toByteArray(Charsets.UTF_8)
+            conn.setFixedLengthStreamingMode(body.size)
+            conn.outputStream.use { it.write(body) }
+            conn.responseCode
+        } catch (_: Exception) {
+        } finally {
+            try {
+                conn?.disconnect()
             } catch (_: Exception) {
             }
         }

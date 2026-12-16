@@ -22,19 +22,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,13 +56,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.appshare.model.FileTransferState
 import com.appshare.model.Peer
+import com.appshare.model.SessionFile
+import com.appshare.model.SessionStatus
 import com.appshare.model.SharedFile
+import com.appshare.model.TransferDir
+import com.appshare.model.TransferSession
 import com.appshare.util.DeviceCaps
 import com.appshare.util.formatSize
+import kotlinx.coroutines.delay
 
 @Composable
 fun ShareScreen(
+    sessions: List<TransferSession>,
     sharedFiles: List<SharedFile>,
     peers: List<Peer>,
     serverPort: Int,
@@ -61,13 +79,36 @@ fun ShareScreen(
     onShareFile: (SharedFile) -> Unit,
     onSendFilesToPeer: (Peer) -> Unit,
     onAddManualPeer: () -> Unit,
+    onRefreshNearby: () -> Unit,
+    onCancelSessionFile: (String, String) -> Unit,
+    onCancelSessionAll: (String) -> Unit,
 ) {
+    var nearbyRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(nearbyRefreshing) {
+        if (nearbyRefreshing) {
+            delay(1200)
+            nearbyRefreshing = false
+        }
+    }
+    val activeSessions = sessions.filter {
+        it.status == SessionStatus.WAITING || it.status == SessionStatus.TRANSFERRING
+    }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { ServiceCard(serverPort, peers.size, ips) }
+        if (activeSessions.isNotEmpty()) {
+            item { SectionHeader("传输中", count = activeSessions.size) }
+            items(activeSessions, key = { it.id }) { s ->
+                SessionCard(
+                    session = s,
+                    onCancelFile = { token -> onCancelSessionFile(s.id, token) },
+                    onCancelAll = { onCancelSessionAll(s.id) }
+                )
+            }
+        }
         item {
             SectionHeader("共享文件", action = {
                 TextButton(onClick = onAddFiles) {
@@ -91,9 +132,27 @@ fun ShareScreen(
         }
         item {
             SectionHeader("附近设备", action = {
-                TextButton(onClick = onAddManualPeer) {
-                    Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("手动连接", fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = {
+                            if (!nearbyRefreshing) {
+                                nearbyRefreshing = true
+                                onRefreshNearby()
+                            }
+                        }
+                    ) {
+                        if (nearbyRefreshing) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                        }
+                        Spacer(Modifier.width(3.dp))
+                        Text("刷新", fontSize = 13.sp)
+                    }
+                    TextButton(onClick = onAddManualPeer) {
+                        Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("手动连接", fontSize = 13.sp)
+                    }
                 }
             })
         }
@@ -101,8 +160,8 @@ fun ShareScreen(
             item {
                 EmptyCard(
                     Icons.Rounded.Wifi,
-                    "未发现附近设备",
-                    "请确保两台设备连接同一 Wi-Fi\n且对方已打开 appShare"
+                    if (nearbyRefreshing) "正在搜索附近设备…" else "未发现附近设备",
+                    "请确保两台设备连接同一 Wi-Fi\n且对方已打开 appShare，然后点上方「刷新」重试"
                 )
             }
         } else {
@@ -111,6 +170,152 @@ fun ShareScreen(
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun SessionCard(
+    session: TransferSession,
+    onCancelFile: (String) -> Unit,
+    onCancelAll: () -> Unit
+) {
+    val outgoing = session.dir == TransferDir.OUTGOING
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (outgoing) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.secondaryContainer
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (outgoing) Icons.Rounded.Upload else Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = if (outgoing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    session.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    buildString {
+                        append(if (outgoing) "目标设备：" else "来源设备：")
+                        append(session.peerName)
+                        append(" · ")
+                        append(
+                            when (session.status) {
+                                SessionStatus.WAITING -> "等待对方确认…"
+                                SessionStatus.TRANSFERRING -> "传输中"
+                                SessionStatus.COMPLETED -> "已完成"
+                                SessionStatus.CANCELLED -> "已取消"
+                                SessionStatus.REJECTED -> session.message ?: "对方已拒绝"
+                                SessionStatus.FAILED -> session.message ?: "传输失败"
+                            }
+                        )
+                        if (session.status == SessionStatus.TRANSFERRING) {
+                            append(" · ${session.files.count { it.state == FileTransferState.DONE }}/${session.files.size}")
+                        }
+                    },
+                    fontSize = 11.sp,
+                    color = if (session.status == SessionStatus.FAILED || session.status == SessionStatus.REJECTED)
+                        MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(onClick = onCancelAll) {
+                Text("全部取消", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            session.files.forEach { f ->
+                SessionFileRow(f, onCancel = { onCancelFile(f.token) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionFileRow(f: SessionFile, onCancel: () -> Unit) {
+    val progress = when {
+        f.state == FileTransferState.DONE -> 1f
+        f.size > 0 -> (f.bytes.toFloat() / f.size).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val pct = (progress * 100).toInt()
+    val statusText = when (f.state) {
+        FileTransferState.PENDING -> "等待中"
+        FileTransferState.TRANSFERRING -> "$pct% · ${formatSize(f.bytes)} / ${formatSize(f.size)}"
+        FileTransferState.DONE -> "已完成 · ${formatSize(f.size)}"
+        FileTransferState.CANCELLED -> "已取消"
+        FileTransferState.FAILED -> "失败"
+    }
+    val barColor = when (f.state) {
+        FileTransferState.DONE -> SuccessGreen
+        FileTransferState.CANCELLED -> MaterialTheme.colorScheme.outlineVariant
+        FileTransferState.FAILED -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    f.name,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (f.state == FileTransferState.CANCELLED) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    statusText,
+                    fontSize = 10.5.sp,
+                    color = if (f.state == FileTransferState.FAILED) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
+                color = barColor,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+        }
+        if (f.state == FileTransferState.PENDING || f.state == FileTransferState.TRANSFERRING) {
+            IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = "取消 ${f.name}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        } else {
+            Spacer(Modifier.width(8.dp))
+        }
     }
 }
 

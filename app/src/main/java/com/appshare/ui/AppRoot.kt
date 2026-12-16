@@ -95,6 +95,7 @@ fun AppRoot() {
     var deviceName by remember { mutableStateOf(app.prefs.deviceName) }
 
     val peers by engine.peers.collectAsState()
+    val sessions by engine.sessions.collectAsState()
     val sharedFiles by engine.shared.collectAsState()
     val incoming by engine.incoming.collectAsState()
     val transfers by engine.transfers.collectAsState()
@@ -232,7 +233,7 @@ fun AppRoot() {
                 subtitle = when (tab) {
                     0 -> "提取 · 一键共享"
                     1 -> "局域网文件服务"
-                    else -> "安装 · 接收记录"
+                    else -> "文件 · 接收记录"
                 },
                 deviceName = deviceName,
                 onDeviceClick = { renameDialog = true }
@@ -251,6 +252,7 @@ fun AppRoot() {
                     )
 
                     1 -> ShareScreen(
+                        sessions = sessions,
                         sharedFiles = sharedFiles,
                         peers = peers,
                         serverPort = serverPort,
@@ -264,16 +266,24 @@ fun AppRoot() {
                             peerForFiles = p
                             sendToPeerPicker.launch(arrayOf("*/*"))
                         },
-                        onAddManualPeer = { addPeerDialog = true }
+                        onAddManualPeer = { addPeerDialog = true },
+                        onRefreshNearby = { engine.refreshPeers() },
+                        onCancelSessionFile = { sid, token -> engine.cancelSessionFile(sid, token) },
+                        onCancelSessionAll = { sid -> engine.cancelSessionAll(sid) }
                     )
 
-                    else -> TransfersScreen(
+                    else -> FilesScreen(
                         installUi = installUi,
                         canInstall = canInstall,
                         transfers = transfers,
                         onPickInstall = { installPicker.launch(arrayOf("*/*")) },
                         onRetryInstall = { t ->
                             t.localPath?.let { p -> startInstall(listOf(File(p))) }
+                        },
+                        onCancelTransfer = { t ->
+                            val sid = t.sessionId
+                            val token = t.token
+                            if (sid != null && token != null) engine.cancelSessionFile(sid, token)
                         },
                         onOpenInstallSettings = { openInstallSettings(context) }
                     )
@@ -319,6 +329,7 @@ fun AppRoot() {
             },
             onDismiss = { peerPicker = null },
             onAddManual = { addPeerDialog = true },
+            onRefresh = { engine.refreshPeers() },
             onSend = { ids ->
                 val start = System.currentTimeMillis()
                 peerPicker = null

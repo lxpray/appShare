@@ -17,8 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderShared
-import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -132,9 +132,9 @@ fun AppBottomBar(tab: Int, onSelect: (Int) -> Unit, pendingCount: Int, peerCount
             icon = {
                 BadgedBox(badge = {
                     if (pendingCount > 0) Badge { Text("$pendingCount") }
-                }) { Icon(Icons.Rounded.InstallMobile, contentDescription = null) }
+                }) { Icon(Icons.Rounded.Folder, contentDescription = null) }
             },
-            label = { Text("安装") }
+            label = { Text("文件") }
         )
     }
 }

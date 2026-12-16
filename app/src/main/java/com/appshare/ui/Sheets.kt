@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -32,9 +33,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +54,7 @@ import com.appshare.share.PeerCompat
 import com.appshare.util.DeviceCaps
 import com.appshare.util.formatSize
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -157,11 +162,18 @@ fun PeerPickerSheet(
     checkPeer: suspend (Peer) -> PeerCompat,
     onDismiss: () -> Unit,
     onAddManual: () -> Unit,
+    onRefresh: () -> Unit,
     onSend: (List<String>) -> Unit,
 ) {
     val selected = remember { mutableStateListOf<String>() }
     val compat = remember { mutableStateMapOf<String, PeerCompat>() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var refreshing by remember { mutableStateOf(false) }
+    // 打开选择设备弹窗时立即刷新一次附近设备
+    LaunchedEffect(Unit) {
+        onRefresh()
+        refreshing = true
+    }
     // 仅在设备集合变化时重新检测（UDP 每 2 秒刷新 lastSeen，不触发重复检测）
     val peerKey = peers.joinToString("|") { "${it.id}@${it.host}:${it.port}" }
     LaunchedEffect(peerKey) {
@@ -206,15 +218,47 @@ fun PeerPickerSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
         ) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                subtitle,
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        subtitle,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    onClick = {
+                        if (!refreshing) {
+                            refreshing = true
+                            onRefresh()
+                        }
+                    },
+                    shape = RoundedCornerShape(50)
+                ) {
+                    if (refreshing) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (refreshing) "搜索中…" else "刷新设备", fontSize = 13.sp)
+                }
+            }
+            LaunchedEffect(refreshing) {
+                if (refreshing) {
+                    delay(1200)
+                    refreshing = false
+                }
+            }
             if (blockedCount > 0) {
                 Spacer(Modifier.height(10.dp))
                 Row(

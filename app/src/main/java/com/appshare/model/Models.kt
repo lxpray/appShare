@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 const val DISCOVERY_PORT = 47890
 const val DEFAULT_HTTP_PORT = 47891
-const val APP_PROTO_VERSION = 2
+const val APP_PROTO_VERSION = 3
 
 /** 局域网内发现的一台设备（abis/sdk/freeBytes/canInstall 用于发送前兼容性预检，旧版对端缺省为未知） */
 data class Peer(
@@ -66,9 +66,9 @@ data class OutgoingRequest(
     val time: Long = System.currentTimeMillis()
 )
 
-enum class TransferStatus { DOWNLOADING, INSTALLING, INSTALLED, SAVED, FAILED }
+enum class TransferStatus { DOWNLOADING, INSTALLING, INSTALLED, SAVED, FAILED, CANCELLED }
 
-/** 接收记录（接收方 UI） */
+/** 接收记录（文件页面） */
 data class TransferItem(
     val id: String,
     val name: String,
@@ -82,7 +82,42 @@ data class TransferItem(
     val status: TransferStatus = TransferStatus.DOWNLOADING,
     val message: String? = null,
     val localPath: String? = null,
-    val time: Long = System.currentTimeMillis()
+    val time: Long = System.currentTimeMillis(),
+    /** 所属传输会话与文件 token，用于传输中取消 */
+    val sessionId: String? = null,
+    val token: String? = null
+)
+
+/** 传输中卡片：单个文件的状态 */
+enum class FileTransferState { PENDING, TRANSFERRING, DONE, CANCELLED, FAILED }
+
+/** 传输中卡片：整体方向与状态 */
+enum class TransferDir { OUTGOING, INCOMING }
+
+enum class SessionStatus { WAITING, TRANSFERRING, COMPLETED, CANCELLED, REJECTED, FAILED }
+
+data class SessionFile(
+    val token: String,
+    val name: String,
+    val kind: String,
+    val size: Long,
+    val bytes: Long = 0,
+    val state: FileTransferState = FileTransferState.PENDING
+) {
+    val terminal: Boolean
+        get() = state == FileTransferState.DONE || state == FileTransferState.CANCELLED || state == FileTransferState.FAILED
+}
+
+/** 传输会话（发送方 / 接收方共用同一 id，双方都能看到进度并取消） */
+data class TransferSession(
+    val id: String,
+    val dir: TransferDir,
+    val peerName: String,
+    val title: String,
+    val files: List<SessionFile>,
+    val status: SessionStatus,
+    val time: Long = System.currentTimeMillis(),
+    val message: String? = null
 )
 
 /** 共享文件夹中的文件（通用局域网文件共享模块） */

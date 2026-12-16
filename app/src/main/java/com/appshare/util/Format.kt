@@ -28,3 +28,39 @@ fun guessMime(name: String): String {
         else -> URLConnection.guessContentTypeFromName(name) ?: "*/*"
     }
 }
+
+/** 文件类型分类（文件页面筛选用） */
+enum class FileCategory(val label: String) {
+    ALL("全部"), PACKAGE("安装包"), DOCUMENT("文档"), IMAGE("图片"),
+    VIDEO("视频"), AUDIO("音频"), ARCHIVE("压缩包"), OTHER("其他")
+}
+
+private val PACKAGE_EXT = setOf("apk", "apks", "xapk", "apkm")
+private val DOCUMENT_EXT = setOf(
+    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pdf", "txt", "md", "csv", "rtf", "epub", "log", "json", "xml"
+)
+private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "svg", "tif", "tiff")
+private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "3gp", "webm", "flv", "m4v", "ts", "wmv")
+private val AUDIO_EXT = setOf("mp3", "wav", "flac", "aac", "ogg", "m4a", "amr", "opus", "wma")
+private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
+
+fun fileExtension(name: String): String {
+    val dot = name.lastIndexOf('.')
+    return if (dot > 0 && dot < name.length - 1) name.substring(dot + 1).lowercase() else ""
+}
+
+/** 是否是可安装的安装包文件（apk / apks / xapk / apkm） */
+fun isInstallableFile(name: String): Boolean = fileExtension(name) in PACKAGE_EXT
+
+fun fileCategory(name: String): FileCategory {
+    val ext = fileExtension(name)
+    return when {
+        ext in PACKAGE_EXT -> FileCategory.PACKAGE
+        ext in DOCUMENT_EXT -> FileCategory.DOCUMENT
+        ext in IMAGE_EXT -> FileCategory.IMAGE
+        ext in VIDEO_EXT -> FileCategory.VIDEO
+        ext in AUDIO_EXT -> FileCategory.AUDIO
+        ext in ARCHIVE_EXT -> FileCategory.ARCHIVE
+        else -> FileCategory.OTHER
+    }
+}

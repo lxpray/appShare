@@ -1,6 +1,7 @@
 package com.appshare.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
@@ -26,12 +28,18 @@ import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,18 +51,26 @@ import androidx.compose.ui.unit.sp
 import com.appshare.install.InstallUi
 import com.appshare.model.TransferItem
 import com.appshare.model.TransferStatus
+import com.appshare.util.FileCategory
+import com.appshare.util.fileCategory
 import com.appshare.util.formatSize
 import com.appshare.util.formatTime
+import com.appshare.util.isInstallableFile
 
 @Composable
-fun TransfersScreen(
+fun FilesScreen(
     installUi: InstallUi,
     canInstall: Boolean,
     transfers: List<TransferItem>,
     onPickInstall: () -> Unit,
     onRetryInstall: (TransferItem) -> Unit,
+    onCancelTransfer: (TransferItem) -> Unit,
     onOpenInstallSettings: () -> Unit,
 ) {
+    var categoryName by rememberSaveable { mutableStateOf(FileCategory.ALL.name) }
+    val category = FileCategory.entries.firstOrNull { it.name == categoryName } ?: FileCategory.ALL
+    val filtered = transfers.filter { category == FileCategory.ALL || fileCategory(it.name) == category }
+
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -64,18 +80,45 @@ fun TransfersScreen(
         if (!canInstall) {
             item { PermissionBanner(onOpenInstallSettings) }
         }
-        item { SectionHeader("接收记录", count = transfers.size) }
-        if (transfers.isEmpty()) {
+        item { SectionHeader("文件记录", count = transfers.size) }
+        item {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FileCategory.entries.forEach { c ->
+                    val count = if (c == FileCategory.ALL) transfers.size
+                    else transfers.count { fileCategory(it.name) == c }
+                    FilterChip(
+                        selected = category == c,
+                        onClick = { categoryName = c.name },
+                        label = {
+                            Text(
+                                if (count > 0) "${c.label} $count" else c.label,
+                                fontSize = 12.sp
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+                    )
+                }
+            }
+        }
+        if (filtered.isEmpty()) {
             item {
                 EmptyCard(
                     Icons.Rounded.Inbox,
-                    "还没有接收记录",
-                    "当附近设备向您共享应用或文件时\n会显示在这里并自动下载安装"
+                    if (transfers.isEmpty()) "还没有文件记录" else "该分类下暂无文件",
+                    if (transfers.isEmpty()) "附近设备向您共享应用或文件后会显示在这里\nAPK/APKS/XAPK 等安装包可直接点「安装」"
+                    else "切换到其他分类查看，或让附近设备再发一份"
                 )
             }
         } else {
-            items(transfers, key = { it.id }) { t ->
-                TransferCard(t, onRetryInstall)
+            items(filtered, key = { it.id }) { t ->
+                TransferCard(t, onRetryInstall, onCancelTransfer)
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
@@ -206,8 +249,16 @@ private fun PermissionBanner(onOpenSettings: () -> Unit) {
 }
 
 @Composable
-private fun TransferCard(t: TransferItem, onRetryInstall: (TransferItem) -> Unit) {
-    val isApp = t.kind == "app"
+private fun TransferCard(
+    t: TransferItem,
+    onRetryInstall: (TransferItem) -> Unit,
+    onCancelTransfer: (TransferItem) -> Unit
+) {
+    val installable = isInstallableFile(t.name)
+    val isApp = t.kind == "app" || installable
+    val hasFile = !t.localPath.isNullOrBlank()
+    val canShowInstall = installable && hasFile &&
+        (t.status == TransferStatus.SAVED || t.status == TransferStatus.INSTALLED || t.status == TransferStatus.FAILED)
     Column(
         Modifier
             .fillMaxWidth()
@@ -243,6 +294,7 @@ private fun TransferCard(t: TransferItem, onRetryInstall: (TransferItem) -> Unit
                     buildString {
                         append("来自 ${t.peerName} · ${formatTime(t.time)}")
                         if (isApp && !t.versionName.isNullOrBlank()) append(" · v${t.versionName}")
+                        if (t.label != null && t.name != t.label) append(" · ${t.name}")
                     },
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -250,13 +302,24 @@ private fun TransferCard(t: TransferItem, onRetryInstall: (TransferItem) -> Unit
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (isApp && (t.status == TransferStatus.FAILED || t.status == TransferStatus.INSTALLED) && !t.localPath.isNullOrBlank()) {
+            if (t.status == TransferStatus.DOWNLOADING) {
+                TextButton(
+                    onClick = { onCancelTransfer(t) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text("取消", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                }
+            } else if (canShowInstall) {
                 TextButton(
                     onClick = { onRetryInstall(t) },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        if (t.status == TransferStatus.FAILED) "重试安装" else "重新安装",
+                        when (t.status) {
+                            TransferStatus.FAILED -> "重试安装"
+                            TransferStatus.INSTALLED -> "重新安装"
+                            else -> "安装"
+                        },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -297,6 +360,11 @@ private fun TransferCard(t: TransferItem, onRetryInstall: (TransferItem) -> Unit
                 t.message ?: "失败",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.error
+            )
+            TransferStatus.CANCELLED -> Text(
+                t.message ?: "已取消",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

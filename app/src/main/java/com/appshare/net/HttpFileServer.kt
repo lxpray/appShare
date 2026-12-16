@@ -25,7 +25,9 @@ class HttpResponse(
     val body: ByteArray = ByteArray(0),
     val file: File? = null,
     val fileLength: Long = 0,
-    val extraHeaders: Map<String, String> = emptyMap()
+    val extraHeaders: Map<String, String> = emptyMap(),
+    /** 自定义流式响应体（大文件下载时用于上报进度、检测取消）；fileLength 仍作为 Content-Length */
+    val stream: ((OutputStream) -> Unit)? = null
 )
 
 /** 极简 HTTP/1.1 文件服务，纯 JDK Socket 实现，不依赖任何三方库 */
@@ -145,7 +147,11 @@ class HttpFileServer(private val handler: (HttpRequest) -> HttpResponse) {
             405 -> "Method Not Allowed"
             else -> if (code == 500) "Internal Server Error" else "Error"
         }
-        val len = if (resp.file != null) resp.fileLength else resp.body.size.toLong()
+        val len = when {
+            resp.file != null -> resp.fileLength
+            resp.stream != null -> resp.fileLength
+            else -> resp.body.size.toLong()
+        }
         val sb = StringBuilder()
         sb.append("HTTP/1.1 ").append(code).append(' ').append(reason).append("\r\n")
         sb.append("Content-Type: ").append(resp.contentType).append("\r\n")
@@ -155,7 +161,12 @@ class HttpFileServer(private val handler: (HttpRequest) -> HttpResponse) {
         sb.append("\r\n")
         out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
         if (!headOnly) {
-            if (resp.file != null) {
+            if (resp.stream != null) {
+                try {
+                    resp.stream.invoke(out)
+                } catch (_: Exception) {
+                }
+            } else if (resp.file != null) {
                 resp.file.inputStream().use { it.copyTo(out, 64 * 1024) }
             } else {
                 out.write(resp.body)

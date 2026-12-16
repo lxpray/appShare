@@ -16,16 +16,22 @@ import com.appshare.install.InstallCenter
 import com.appshare.install.InstallUi
 import com.appshare.model.APP_PROTO_VERSION
 import com.appshare.model.DEFAULT_HTTP_PORT
+import com.appshare.model.FileTransferState
 import com.appshare.model.OutgoingRequest
 import com.appshare.model.OutgoingStatus
 import com.appshare.model.Peer
 import com.appshare.model.Protocol
+import com.appshare.model.SessionFile
+import com.appshare.model.SessionStatus
 import com.appshare.model.ShareItem
 import com.appshare.model.SharePayload
 import com.appshare.model.SharedFile
+import com.appshare.model.TransferDir
 import com.appshare.model.TransferItem
+import com.appshare.model.TransferSession
 import com.appshare.model.TransferStatus
 import com.appshare.net.DiscoveryService
+import com.appshare.net.DownloadCancelledException
 import com.appshare.net.HttpFileServer
 import com.appshare.net.HttpRequest
 import com.appshare.net.HttpResponse
@@ -39,10 +45,12 @@ import com.appshare.util.guessMime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -54,6 +62,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.OutputStream
 import java.io.File
 import java.net.URLDecoder
 import java.util.UUID
@@ -124,6 +133,158 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 32)
     val events: SharedFlow<String> = _events
+
+    // ---------------- 传输会话（发送/接收双方的传输中卡片与取消） ----------------
+
+    private class SessionRuntime {
+        val cancelledTokens = ConcurrentHashMap<String, Boolean>()
+        val cancelAll = AtomicBoolean(false)
+        @Volatile
+        var peerHost: String? = null
+        @Volatile
+        var peerPort: Int = 0
+
+        fun isCancelled(token: String?): Boolean =
+            cancelAll.get() || (token != null && cancelledTokens.containsKey(token))
+    }
+
+    private val runtimes = ConcurrentHashMap<String, SessionRuntime>()
+    private val removalJobs = ConcurrentHashMap<String, Job>()
+    private val lastProgressAt = ConcurrentHashMap<String, Long>()
+
+    private val _sessions = MutableStateFlow<List<TransferSession>>(emptyList())
+    val sessions: StateFlow<List<TransferSession>> = _sessions
+
+    /** 刷新附近设备：立即再广播一次 hello */
+    fun refreshPeers(onDone: (() -> Unit)? = null) {
+        discovery.refreshNow(onDone)
+    }
+
+    private fun progressThrottleOk(key: String): Boolean {
+        val now = System.currentTimeMillis()
+        val last = lastProgressAt[key] ?: 0L
+        if (now - last < 120) return false
+        lastProgressAt[key] = now
+        return true
+    }
+
+    private fun addSession(session: TransferSession) {
+        _sessions.update { list -> (listOf(session) + list).take(20) }
+    }
+
+    private fun updateSessionFile(
+        sid: String,
+        token: String,
+        transform: (SessionFile) -> SessionFile
+    ) {
+        _sessions.update { list ->
+            list.map { s ->
+                if (s.id != sid) s else s.copy(
+                    files = s.files.map { f -> if (f.token == token) transform(f) else f }
+                )
+            }
+        }
+    }
+
+    private fun markSessionFile(sid: String, token: String, state: FileTransferState, bytes: Long? = null) {
+        updateSessionFile(sid, token) { f ->
+            if (f.terminal && state != FileTransferState.DONE) f
+            else f.copy(
+                state = state,
+                bytes = when {
+                    bytes != null -> bytes
+                    state == FileTransferState.DONE -> f.size
+                    else -> f.bytes
+                }
+            )
+        }
+    }
+
+    private fun settleSession(sid: String, cancelledAll: Boolean = false) {
+        var finalStatus: SessionStatus? = null
+        _sessions.update { list ->
+            list.map { s ->
+                if (s.id != sid) return@map s
+                if (s.status == SessionStatus.WAITING) return@map s
+                if (!s.files.all { it.terminal }) return@map s
+                val st = when {
+                    cancelledAll -> SessionStatus.CANCELLED
+                    s.files.all { it.state == FileTransferState.CANCELLED } -> SessionStatus.CANCELLED
+                    s.files.any { it.state == FileTransferState.DONE } -> SessionStatus.COMPLETED
+                    else -> SessionStatus.FAILED
+                }
+                finalStatus = st
+                s.copy(status = st)
+            }
+        }
+        if (finalStatus != null) scheduleRemoveSession(sid)
+    }
+
+    private fun scheduleRemoveSession(sid: String, delayMs: Long = 2600) {
+        removalJobs.remove(sid)?.cancel()
+        removalJobs[sid] = scope.launch {
+            delay(delayMs)
+            _sessions.update { list -> list.filterNot { it.id == sid } }
+            runtimes.remove(sid)
+            removalJobs.remove(sid)
+        }
+    }
+
+    /** 取消会话中的单个文件（发送端/接收端均可调用），并通知对端中断 */
+    fun cancelSessionFile(sessionId: String, token: String) {
+        val session = _sessions.value.firstOrNull { it.id == sessionId } ?: return
+        val file = session.files.firstOrNull { it.token == token } ?: return
+        if (file.state != FileTransferState.PENDING && file.state != FileTransferState.TRANSFERRING) return
+        val runtime = runtimes.getOrPut(sessionId) { SessionRuntime() }
+        runtime.cancelledTokens[token] = true
+        markSessionFile(sessionId, token, FileTransferState.CANCELLED)
+        _transfers.update { list ->
+            list.map { t ->
+                if (t.sessionId == sessionId && t.token == token &&
+                    (t.status == TransferStatus.DOWNLOADING || t.status == TransferStatus.INSTALLING)
+                ) t.copy(status = TransferStatus.CANCELLED, message = "已取消") else t
+            }
+        }
+        val host = runtime.peerHost
+        val port = runtime.peerPort
+        if (!host.isNullOrBlank() && port > 0) {
+            scope.launch(Dispatchers.IO) { ShareClient.cancel(host, port, sessionId, token = token, all = false) }
+        }
+        settleSession(sessionId)
+    }
+
+    /** 取消整个会话（全部文件），并通知对端中断 */
+    fun cancelSessionAll(sessionId: String) {
+        val session = _sessions.value.firstOrNull { it.id == sessionId } ?: return
+        if (session.status == SessionStatus.COMPLETED || session.status == SessionStatus.CANCELLED ||
+            session.status == SessionStatus.REJECTED || session.status == SessionStatus.FAILED
+        ) return
+        val runtime = runtimes.getOrPut(sessionId) { SessionRuntime() }
+        runtime.cancelAll.set(true)
+        _sessions.update { list ->
+            list.map { s ->
+                if (s.id != sessionId) s else s.copy(
+                    status = SessionStatus.CANCELLED,
+                    files = s.files.map { f ->
+                        if (f.terminal) f else f.copy(state = FileTransferState.CANCELLED)
+                    }
+                )
+            }
+        }
+        _transfers.update { list ->
+            list.map { t ->
+                if (t.sessionId == sessionId &&
+                    (t.status == TransferStatus.DOWNLOADING || t.status == TransferStatus.INSTALLING)
+                ) t.copy(status = TransferStatus.CANCELLED, message = "已取消") else t
+            }
+        }
+        val host = runtime.peerHost
+        val port = runtime.peerPort
+        if (!host.isNullOrBlank() && port > 0) {
+            scope.launch(Dispatchers.IO) { ShareClient.cancel(host, port, sessionId, all = true) }
+        }
+        scheduleRemoveSession(sessionId, 1800)
+    }
 
     fun start() {
         if (started.getAndSet(true)) return
@@ -325,6 +486,22 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 launch {
                     val reqId = UUID.randomUUID().toString()
                     val outId = UUID.randomUUID().toString()
+                    runtimes[reqId] = SessionRuntime().apply {
+                        peerHost = peer.host
+                        peerPort = peer.port
+                    }
+                    addSession(
+                        TransferSession(
+                            id = reqId,
+                            dir = TransferDir.OUTGOING,
+                            peerName = peer.name,
+                            title = title,
+                            files = items.map {
+                                SessionFile(it.token, it.label ?: it.name, it.kind, it.size)
+                            },
+                            status = SessionStatus.WAITING
+                        )
+                    )
                     val entry = OutgoingRequest(
                         id = outId, requestId = reqId, peerId = peer.id, peerName = peer.name,
                         title = title, itemCount = items.size, status = OutgoingStatus.PENDING
@@ -341,6 +518,34 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         ShareOutcome.FAILED -> OutgoingStatus.FAILED
                     }
                     _outgoing.update { list -> list.map { if (it.id == outId) it.copy(status = status) else it } }
+                    when (outcome) {
+                        ShareOutcome.ACCEPTED -> _sessions.update { list ->
+                            list.map { s ->
+                                if (s.id == reqId && s.status == SessionStatus.WAITING)
+                                    s.copy(status = SessionStatus.TRANSFERRING) else s
+                            }
+                        }
+                        ShareOutcome.REJECTED -> {
+                            _sessions.update { list ->
+                                list.map { s ->
+                                    if (s.id == reqId && s.status == SessionStatus.WAITING)
+                                        s.copy(status = SessionStatus.REJECTED, message = "对方已拒绝") else s
+                                }
+                            }
+                            scheduleRemoveSession(reqId, 2000)
+                            runtimes.remove(reqId)
+                        }
+                        ShareOutcome.FAILED -> {
+                            _sessions.update { list ->
+                                list.map { s ->
+                                    if (s.id == reqId && s.status == SessionStatus.WAITING)
+                                        s.copy(status = SessionStatus.FAILED, message = "发送失败") else s
+                                }
+                            }
+                            scheduleRemoveSession(reqId, 2000)
+                            runtimes.remove(reqId)
+                        }
+                    }
                 }
             }
         }
@@ -370,8 +575,9 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 req.method == "GET" && req.path == "/api/appinfo" ->
                     HttpResponse(body = appInfoJson(req.query).toString().toByteArray(Charsets.UTF_8))
                 req.method == "POST" && req.path == "/api/share" -> handleShare(req)
+                req.method == "POST" && req.path == "/api/cancel" -> handleCancel(req)
                 req.method == "GET" && req.path.startsWith("/api/file/") ->
-                    handleFile(req.path.removePrefix("/api/file/"))
+                    handleFile(req.path.removePrefix("/api/file/"), req.query)
                 else -> HttpResponse(code = 404, body = "{\"error\":\"not found\"}".toByteArray())
             }
         } catch (_: Exception) {
@@ -430,20 +636,150 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         return arr
     }
 
-    private fun handleFile(token: String): HttpResponse {
+    private fun queryParam(query: String, key: String): String? =
+        query.split('&')
+            .firstOrNull { it.startsWith("$key=") }
+            ?.substringAfter("=")
+            ?.let {
+                try {
+                    URLDecoder.decode(it, "UTF-8")
+                } catch (_: Exception) {
+                    it
+                }
+            }
+            ?.takeIf { it.isNotBlank() }
+
+    private fun handleFile(token: String, query: String): HttpResponse {
         val entry = registry[token]
             ?: return HttpResponse(code = 404, body = "{\"error\":\"not found\"}".toByteArray())
         if (!entry.file.exists()) {
             return HttpResponse(code = 404, body = "{\"error\":\"gone\"}".toByteArray())
         }
+        val sid = queryParam(query, "sid")
+        val runtime = sid?.let { runtimes[it] }
+        if (sid != null && runtime?.isCancelled(token) == true) {
+            return HttpResponse(code = 410, body = "{\"error\":\"cancelled\"}".toByteArray())
+        }
+        val length = entry.file.length()
         val ascii = entry.name.filter { it.code in 32..126 && it != '"' }.ifEmpty { "download" }
+        val stream: ((OutputStream) -> Unit)? = if (sid == null) null else { out ->
+            if (runtime?.isCancelled(token) != true) {
+                updateSessionFile(sid, token) { f ->
+                    if (f.state == FileTransferState.PENDING) f.copy(state = FileTransferState.TRANSFERRING) else f
+                }
+                _sessions.update { list ->
+                    list.map { s ->
+                        if (s.id == sid && s.status == SessionStatus.WAITING) s.copy(status = SessionStatus.TRANSFERRING) else s
+                    }
+                }
+                entry.file.inputStream().use { inp ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = 0L
+                    var cancelled = false
+                    while (true) {
+                        if (runtime?.isCancelled(token) == true) {
+                            cancelled = true
+                            break
+                        }
+                        val n = inp.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        if (progressThrottleOk("s:$sid:$token")) {
+                            updateSessionFile(sid, token) { f ->
+                                f.copy(bytes = done.coerceAtMost(length), state = FileTransferState.TRANSFERRING)
+                            }
+                        }
+                    }
+                    try {
+                        out.flush()
+                    } catch (_: Exception) {
+                    }
+                    when {
+                        cancelled || runtime?.isCancelled(token) == true ->
+                            markSessionFile(sid, token, FileTransferState.CANCELLED)
+                        length > 0 && done >= length -> {
+                            markSessionFile(sid, token, FileTransferState.DONE, bytes = length)
+                            settleSession(sid)
+                        }
+                        else -> {
+                            markSessionFile(sid, token, FileTransferState.FAILED)
+                            settleSession(sid)
+                        }
+                    }
+                }
+            }
+        }
         return HttpResponse(
             code = 200,
             contentType = "application/octet-stream",
-            file = entry.file,
-            fileLength = entry.file.length(),
-            extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"$ascii\"")
+            file = if (stream == null) entry.file else null,
+            fileLength = length,
+            extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"$ascii\""),
+            stream = stream
         )
+    }
+
+    private fun handleCancel(req: HttpRequest): HttpResponse {
+        val json = try {
+            JSONObject(String(req.body, Charsets.UTF_8))
+        } catch (_: Exception) {
+            null
+        }
+        val sid = json?.optString("sid").orEmpty()
+        val all = json?.optBoolean("all", false) ?: false
+        val token = json?.optString("token")?.takeIf { it.isNotBlank() }
+        if (sid.isNotBlank()) applyRemoteCancel(sid, token, all)
+        return HttpResponse(body = "{\"ok\":true}".toByteArray(Charsets.UTF_8))
+    }
+
+    /** 处理对端发来的取消通知：更新本机会话/记录状态，并让正在进行的下载或等待确认立即中断 */
+    private fun applyRemoteCancel(sid: String, token: String?, all: Boolean) {
+        val pending = _incoming.value
+        if (pending != null && pending.requestId == sid) {
+            if (all || token == null) {
+                _incoming.value = null
+                Notifier.cancelIncoming(context)
+                decisions.remove(pending.requestId)?.complete(false)
+            }
+            return
+        }
+        val runtime = runtimes.getOrPut(sid) { SessionRuntime() }
+        if (all) runtime.cancelAll.set(true) else if (token != null) runtime.cancelledTokens[token] = true
+        val exists = _sessions.value.any { it.id == sid }
+        if (!exists) return
+        var hasActive = false
+        _sessions.update { list ->
+            list.map { s ->
+                if (s.id != sid) return@map s
+                val files = s.files.map { f ->
+                    when {
+                        f.terminal -> f
+                        all -> f.copy(state = FileTransferState.CANCELLED)
+                        token != null && f.token == token -> f.copy(state = FileTransferState.CANCELLED)
+                        else -> f
+                    }
+                }
+                hasActive = files.any { !it.terminal }
+                s.copy(
+                    files = files,
+                    status = if (all) SessionStatus.CANCELLED else s.status
+                )
+            }
+        }
+        _transfers.update { list ->
+            list.map { t ->
+                val match = t.sessionId == sid && (all || t.token == token)
+                if (match && (t.status == TransferStatus.DOWNLOADING || t.status == TransferStatus.INSTALLING)) {
+                    t.copy(status = TransferStatus.CANCELLED, message = "对方已取消")
+                } else t
+            }
+        }
+        if (all) {
+            scheduleRemoveSession(sid, 1800)
+        } else if (!hasActive) {
+            settleSession(sid)
+        }
     }
 
     private fun handleShare(req: HttpRequest): HttpResponse {
@@ -489,48 +825,123 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     // ---------------- 接收：下载 + 保存 + 自动安装 ----------------
 
     private suspend fun receive(p: SharePayload) {
-        for (item in p.items) {
-            val id = UUID.randomUUID().toString()
-            val safeName = sanitizeFileName(item.name)
-            addTransfer(
-                TransferItem(
-                    id = id, name = item.name, kind = item.kind, label = item.label,
-                    packageName = item.packageName, versionName = item.versionName,
-                    peerName = p.fromName, totalBytes = item.size, status = TransferStatus.DOWNLOADING
-                )
+        val sid = p.requestId
+        val runtime = SessionRuntime().apply {
+            peerHost = p.fromHost
+            peerPort = p.fromPort
+        }
+        runtimes[sid] = runtime
+        val title = if (p.items.size == 1) (p.items[0].label ?: p.items[0].name) else "${p.items.size} 个文件"
+        addSession(
+            TransferSession(
+                id = sid,
+                dir = TransferDir.INCOMING,
+                peerName = p.fromName,
+                title = title,
+                files = p.items.map {
+                    SessionFile(it.token, it.label ?: it.name, it.kind, it.size, state = FileTransferState.PENDING)
+                },
+                status = SessionStatus.TRANSFERRING
             )
-            val dest = File(receivedDir, "${id.take(6)}_$safeName")
-            try {
-                val downloaded = ShareClient.download(p.fromHost, p.fromPort, item.token, dest) { got, total ->
-                    updateTransfer(id) {
-                        it.copy(bytes = got, totalBytes = if (total > 0) total else it.totalBytes)
-                    }
+        )
+        try {
+            for (item in p.items) {
+                val id = UUID.randomUUID().toString()
+                val safeName = sanitizeFileName(item.name)
+                val cancelledBeforeStart = runtime.isCancelled(item.token)
+                addTransfer(
+                    TransferItem(
+                        id = id, name = item.name, kind = item.kind, label = item.label,
+                        packageName = item.packageName, versionName = item.versionName,
+                        peerName = p.fromName, totalBytes = item.size,
+                        status = if (cancelledBeforeStart) TransferStatus.CANCELLED else TransferStatus.DOWNLOADING,
+                        message = if (cancelledBeforeStart) "已取消" else null,
+                        sessionId = sid, token = item.token
+                    )
+                )
+                if (cancelledBeforeStart) {
+                    markSessionFile(sid, item.token, FileTransferState.CANCELLED)
+                    continue
                 }
-                updateTransfer(id) { it.copy(bytes = downloaded, localPath = dest.absolutePath) }
-                saveToDownloads(dest, safeName)
-                if (item.kind == "app") {
-                    updateTransfer(id) { it.copy(status = TransferStatus.INSTALLING, message = "正在安装…") }
-                    val res = ApkInstaller.install(context, dest)
+                val dest = File(receivedDir, "${id.take(6)}_$safeName")
+                updateSessionFile(sid, item.token) { it.copy(state = FileTransferState.TRANSFERRING) }
+                try {
+                    val downloaded = ShareClient.download(
+                        host = p.fromHost,
+                        port = p.fromPort,
+                        token = item.token,
+                        dest = dest,
+                        sid = sid,
+                        shouldCancel = { runtime.isCancelled(item.token) },
+                        onProgress = { got, total ->
+                            val totalKnown = if (total > 0) total else item.size
+                            if (progressThrottleOk("r:$id")) {
+                                updateTransfer(id) {
+                                    it.copy(bytes = got, totalBytes = if (totalKnown > 0) totalKnown else it.totalBytes)
+                                }
+                            }
+                            if (progressThrottleOk("s:$sid:${item.token}")) {
+                                updateSessionFile(sid, item.token) { f ->
+                                    f.copy(
+                                        bytes = got.coerceAtMost(if (f.size > 0) f.size else got),
+                                        state = FileTransferState.TRANSFERRING
+                                    )
+                                }
+                            }
+                        }
+                    )
                     updateTransfer(id) {
                         it.copy(
-                            status = if (res.success) TransferStatus.INSTALLED else TransferStatus.FAILED,
-                            message = res.message
+                            bytes = downloaded,
+                            totalBytes = if (item.size > 0) item.size else downloaded,
+                            localPath = dest.absolutePath
                         )
                     }
-                    InstallCenter.setUi(InstallUi.Done(res.success, item.label ?: item.name, res.message))
-                    if (!res.success) _events.tryEmit("安装失败：${res.message}")
-                } else {
-                    updateTransfer(id) {
-                        it.copy(status = TransferStatus.SAVED, message = "已保存到 下载/appShare")
+                    markSessionFile(sid, item.token, FileTransferState.DONE, bytes = if (item.size > 0) item.size else downloaded)
+                    saveToDownloads(dest, safeName)
+                    if (item.kind == "app") {
+                        updateTransfer(id) { it.copy(status = TransferStatus.INSTALLING, message = "正在安装…") }
+                        val res = ApkInstaller.install(context, dest)
+                        updateTransfer(id) {
+                            it.copy(
+                                status = if (res.success) TransferStatus.INSTALLED else TransferStatus.FAILED,
+                                message = res.message
+                            )
+                        }
+                        InstallCenter.setUi(InstallUi.Done(res.success, item.label ?: item.name, res.message))
+                        if (!res.success) _events.tryEmit("安装失败：${res.message}")
+                    } else {
+                        updateTransfer(id) {
+                            it.copy(status = TransferStatus.SAVED, message = "已保存到 下载/appShare")
+                        }
+                        _events.tryEmit("已接收文件：${item.name}")
                     }
-                    _events.tryEmit("已接收文件：${item.name}")
+                } catch (_: DownloadCancelledException) {
+                    dest.delete()
+                    updateTransfer(id) {
+                        it.copy(status = TransferStatus.CANCELLED, message = "已取消", localPath = null)
+                    }
+                    markSessionFile(sid, item.token, FileTransferState.CANCELLED)
+                } catch (e: Exception) {
+                    // 对端取消会关闭连接，稍等取消通知到达再判定是取消还是失败
+                    if (!runtime.isCancelled(item.token)) delay(350)
+                    if (runtime.isCancelled(item.token)) {
+                        dest.delete()
+                        updateTransfer(id) {
+                            it.copy(status = TransferStatus.CANCELLED, message = "对方已取消", localPath = null)
+                        }
+                        markSessionFile(sid, item.token, FileTransferState.CANCELLED)
+                    } else {
+                        updateTransfer(id) {
+                            it.copy(status = TransferStatus.FAILED, message = e.message ?: "接收失败")
+                        }
+                        markSessionFile(sid, item.token, FileTransferState.FAILED)
+                        _events.tryEmit("接收失败：${e.message}")
+                    }
                 }
-            } catch (e: Exception) {
-                updateTransfer(id) {
-                    it.copy(status = TransferStatus.FAILED, message = e.message ?: "接收失败")
-                }
-                _events.tryEmit("接收失败：${e.message}")
             }
+        } finally {
+            settleSession(sid, cancelledAll = runtime.cancelAll.get())
         }
     }
 

@@ -63,6 +63,36 @@ class DiscoveryService(
         publish()
     }
 
+    /** 立即广播一次 hello 并顺带探测已知手工地址，用于「刷新附近设备」按钮 */
+    fun refreshNow(onDone: (() -> Unit)? = null) {
+        scope.launch {
+            try {
+                val data = helloBytes()
+                DatagramSocket().use { s ->
+                    s.broadcast = true
+                    for (b in NetUtils.netInfo().broadcasts) {
+                        try {
+                            s.send(DatagramPacket(data, data.size, InetAddress.getByName(b), DISCOVERY_PORT))
+                        } catch (_: Exception) {
+                        }
+                    }
+                    // 对已知手工设备单播 hello，刷新其能力字段
+                    for (p in peerMap.values.filter { it.manual }) {
+                        try {
+                            s.send(DatagramPacket(data, data.size, InetAddress.getByName(p.host), DISCOVERY_PORT))
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            try {
+                onDone?.invoke()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun publish() {
         _peers.value = peerMap.values.sortedBy { it.name.lowercase() }
     }
