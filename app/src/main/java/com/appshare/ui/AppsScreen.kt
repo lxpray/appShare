@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -29,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -46,9 +48,12 @@ import androidx.compose.ui.unit.sp
 import com.appshare.data.AppItem
 import com.appshare.util.formatSize
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppsScreen(
     apps: List<AppItem>?,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
     showSystem: Boolean,
@@ -106,16 +111,22 @@ fun AppsScreen(
                 }
             }
         } else {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier.fillMaxSize()
             ) {
-                items(filtered, key = { it.packageName }) { app ->
-                    AppRow(app) { onSelectApp(app) }
-                }
-                if (filtered.isEmpty()) {
-                    item { EmptyCard(Icons.Rounded.Search, "没有匹配的应用", "换个关键词试试") }
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(filtered, key = { it.packageName }) { app ->
+                        AppRow(app) { onSelectApp(app) }
+                    }
+                    if (filtered.isEmpty()) {
+                        item { EmptyCard(Icons.Rounded.Search, "没有匹配的应用", "下拉刷新或换个关键词试试") }
+                    }
                 }
             }
         }

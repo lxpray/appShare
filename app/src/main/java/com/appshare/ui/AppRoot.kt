@@ -76,6 +76,7 @@ fun AppRoot() {
 
     var tab by rememberSaveable { mutableStateOf(0) }
     var apps by remember { mutableStateOf<List<AppItem>?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showSystem by remember { mutableStateOf(false) }
     var selectedApp by remember { mutableStateOf<AppItem?>(null) }
@@ -108,6 +109,24 @@ fun AppRoot() {
         if (apps == null) apps = InstalledApps.load(context)
     }
 
+    fun reloadApps() {
+        if (refreshing) return
+        scope.launch {
+            refreshing = true
+            val started = System.currentTimeMillis()
+            val loaded = try {
+                InstalledApps.load(context)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            // 下拉指示器至少停留一小段时间，避免一闪而过
+            val elapsed = System.currentTimeMillis() - started
+            if (elapsed < 500) delay(500 - elapsed)
+            apps = loaded
+            refreshing = false
+        }
+    }
+
     LaunchedEffect(Unit) {
         engine.events.collect { msg ->
             scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -117,6 +136,8 @@ fun AppRoot() {
     LaunchedEffect(resumeTick) {
         canInstall = ApkInstaller.canInstall(context)
         obbCanWrite = ObbInstaller.hasAccess(context)
+        // 首次安装后去系统授权再返回时，列表若仍为空则自动重载一次
+        if (resumeTick > 0 && apps?.isEmpty() == true) reloadApps()
         val pending = pendingInstall
         if (pending != null && canInstall) {
             pendingInstall = null
@@ -220,6 +241,8 @@ fun AppRoot() {
                 when (tab) {
                     0 -> AppsScreen(
                         apps = apps,
+                        refreshing = refreshing,
+                        onRefresh = { reloadApps() },
                         query = query,
                         onQueryChange = { query = it },
                         showSystem = showSystem,
