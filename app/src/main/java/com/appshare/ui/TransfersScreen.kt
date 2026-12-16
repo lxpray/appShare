@@ -1,0 +1,303 @@
+package com.appshare.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.appshare.install.InstallUi
+import com.appshare.model.TransferItem
+import com.appshare.model.TransferStatus
+import com.appshare.util.formatSize
+import com.appshare.util.formatTime
+
+@Composable
+fun TransfersScreen(
+    installUi: InstallUi,
+    canInstall: Boolean,
+    transfers: List<TransferItem>,
+    onPickInstall: () -> Unit,
+    onRetryInstall: (TransferItem) -> Unit,
+    onOpenInstallSettings: () -> Unit,
+) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { InstallCard(installUi, onPickInstall) }
+        if (!canInstall) {
+            item { PermissionBanner(onOpenInstallSettings) }
+        }
+        item { SectionHeader("接收记录", count = transfers.size) }
+        if (transfers.isEmpty()) {
+            item {
+                EmptyCard(
+                    Icons.Rounded.Inbox,
+                    "还没有接收记录",
+                    "当附近设备向您共享应用或文件时\n会显示在这里并自动下载安装"
+                )
+            }
+        } else {
+            items(transfers, key = { it.id }) { t ->
+                TransferCard(t, onRetryInstall)
+            }
+        }
+        item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun InstallCard(installUi: InstallUi, onPickInstall: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(18.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.InstallMobile,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("本地安装", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "APK · APKS · XAPK · APKM · ZIP，支持分卷多选",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("APK", "APKS", "XAPK", "APKM").forEach { FmtChip(it) }
+        }
+        Spacer(Modifier.height(14.dp))
+        Button(
+            onClick = onPickInstall,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("选择安装包", fontWeight = FontWeight.SemiBold)
+        }
+        when (installUi) {
+            is InstallUi.Busy -> {
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "${installUi.phase} ${installUi.name}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            is InstallUi.Done -> {
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (installUi.success) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = if (installUi.success) SuccessGreen else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "${installUi.name}：${installUi.message}",
+                        fontSize = 12.sp,
+                        color = if (installUi.success) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            else -> {}
+        }
+    }
+}
+
+@Composable
+private fun FmtChip(text: String) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+    ) {
+        Text(text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun PermissionBanner(onOpenSettings: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFFFFFBEB))
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "未开启「安装未知应用」，应用将无法安装",
+            fontSize = 12.sp,
+            color = Color(0xFF92400E),
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(onClick = onOpenSettings) {
+            Text("去开启", fontSize = 12.sp, color = Color(0xFFD97706), fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun TransferCard(t: TransferItem, onRetryInstall: (TransferItem) -> Unit) {
+    val isApp = t.kind == "app"
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (isApp) Icons.Rounded.Android else Icons.Rounded.Description,
+                    contentDescription = null,
+                    tint = if (isApp) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    t.label ?: t.name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    buildString {
+                        append("来自 ${t.peerName} · ${formatTime(t.time)}")
+                        if (isApp && !t.versionName.isNullOrBlank()) append(" · v${t.versionName}")
+                    },
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isApp && (t.status == TransferStatus.FAILED || t.status == TransferStatus.INSTALLED) && !t.localPath.isNullOrBlank()) {
+                TextButton(
+                    onClick = { onRetryInstall(t) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        if (t.status == TransferStatus.FAILED) "重试安装" else "重新安装",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        when (t.status) {
+            TransferStatus.DOWNLOADING -> {
+                val progress = if (t.totalBytes > 0) (t.bytes.toFloat() / t.totalBytes).coerceIn(0f, 1f) else 0f
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "正在接收 ${formatSize(t.bytes)} / ${formatSize(t.totalBytes)} · ${(progress * 100).toInt()}%",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TransferStatus.INSTALLING -> {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)))
+                Spacer(Modifier.height(6.dp))
+                Text("正在安装${t.label?.let { "「$it」" } ?: ""}…", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TransferStatus.INSTALLED -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("已安装", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TransferStatus.SAVED -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(t.message ?: "已保存到 下载/appShare", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TransferStatus.FAILED -> Text(
+                t.message ?: "失败",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+    }
+}

@@ -1,0 +1,256 @@
+package com.appshare.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddLink
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.appshare.model.Peer
+import com.appshare.model.SharedFile
+import com.appshare.util.DeviceCaps
+import com.appshare.util.formatSize
+
+@Composable
+fun ShareScreen(
+    sharedFiles: List<SharedFile>,
+    peers: List<Peer>,
+    serverPort: Int,
+    ips: List<String>,
+    onAddFiles: () -> Unit,
+    onRemoveShared: (SharedFile) -> Unit,
+    onShareFile: (SharedFile) -> Unit,
+    onSendFilesToPeer: (Peer) -> Unit,
+    onAddManualPeer: () -> Unit,
+) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { ServiceCard(serverPort, peers.size, ips) }
+        item {
+            SectionHeader("共享文件", action = {
+                TextButton(onClick = onAddFiles) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("添加文件", fontSize = 13.sp)
+                }
+            })
+        }
+        if (sharedFiles.isEmpty()) {
+            item {
+                EmptyCard(
+                    Icons.Rounded.FolderOpen,
+                    "还没有共享文件",
+                    "添加任意文件（文档、图片、视频、安装包…）\n即可通过局域网共享给其他 appShare 用户"
+                )
+            }
+        } else {
+            items(sharedFiles, key = { it.token }) { f ->
+                SharedFileRow(f, onShare = { onShareFile(f) }, onRemove = { onRemoveShared(f) })
+            }
+        }
+        item {
+            SectionHeader("附近设备", action = {
+                TextButton(onClick = onAddManualPeer) {
+                    Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("手动连接", fontSize = 13.sp)
+                }
+            })
+        }
+        if (peers.isEmpty()) {
+            item {
+                EmptyCard(
+                    Icons.Rounded.Wifi,
+                    "未发现附近设备",
+                    "请确保两台设备连接同一 Wi-Fi\n且对方已打开 appShare"
+                )
+            }
+        } else {
+            items(peers, key = { it.id }) { p ->
+                PeerRow(p) { onSendFilesToPeer(p) }
+            }
+        }
+        item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun ServiceCard(port: Int, peerCount: Int, ips: List<String>) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(BrandIndigo, BrandSky, BrandCyan)))
+    ) {
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("局域网共享服务", color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (port > 0) "运行中 · 端口 $port" else "正在启动…",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF4ADE80)))
+                    Spacer(Modifier.width(6.dp))
+                    Text("在线", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "本机地址  ${ips.firstOrNull() ?: "-"}${if (port > 0) ":$port" else ""}",
+                color = Color.White.copy(alpha = 0.9f),
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "已发现 $peerCount 台附近设备 · 支持任意文件互传",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 12.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun SharedFileRow(file: SharedFile, onShare: () -> Unit, onRemove: () -> Unit) {
+    val isPackage = file.name.lowercase().let { it.endsWith(".apk") || it.endsWith(".apks") || it.endsWith(".xapk") || it.endsWith(".apkm") }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        FileBadge(if (isPackage) Icons.Rounded.Android else Icons.Rounded.InsertDriveFile)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(file.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${formatSize(file.size)} · ${if (isPackage) "安装包" else "普通文件"}",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        IconButton(onClick = onShare, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Rounded.Share, contentDescription = "共享给附近设备", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        }
+        IconButton(onClick = onRemove, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun FileBadge(icon: ImageVector) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun PeerRow(peer: Peer, onSend: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(peer.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(
+                    peer.model.ifBlank { "Android" },
+                    peer.abis.takeIf { it.isNotEmpty() }?.let { DeviceCaps.abiShort(it) },
+                    peer.sdk.takeIf { it > 0 }?.let { "Android ${DeviceCaps.sdkToAndroid(it)}" },
+                    "${peer.host}:${peer.port}"
+                ).joinToString(" · "),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .clickable { onSend() }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Send, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("发送文件", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+        }
+    }
+}

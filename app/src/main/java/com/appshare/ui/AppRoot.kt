@@ -1,0 +1,389 @@
+package com.appshare.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.appshare.App
+import com.appshare.data.AppItem
+import com.appshare.data.InstalledApps
+import com.appshare.install.ApkInstaller
+import com.appshare.install.InstallCenter
+import com.appshare.install.InstallUi
+import com.appshare.install.ObbChoice
+import com.appshare.install.ObbInstaller
+import com.appshare.model.OutgoingStatus
+import com.appshare.model.Peer
+import com.appshare.model.SharedFile
+import com.appshare.model.TransferStatus
+import com.appshare.share.CompatLevel
+import com.appshare.share.PeerCompat
+import com.appshare.util.NetUtils
+import com.appshare.util.formatSize
+import com.appshare.util.uriListToFiles
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class PeerPickerRequest(
+    val kind: String,
+    val app: AppItem? = null,
+    val files: List<SharedFile> = emptyList(),
+    val title: String = ""
+)
+
+fun openInstallSettings(context: Context) {
+    try {
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    } catch (_: Exception) {
+    }
+}
+
+@Composable
+fun AppRoot() {
+    val context = LocalContext.current
+    val app = context.applicationContext as App
+    val engine = app.engine
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var tab by rememberSaveable { mutableStateOf(0) }
+    var apps by remember { mutableStateOf<List<AppItem>?>(null) }
+    var query by remember { mutableStateOf("") }
+    var showSystem by remember { mutableStateOf(false) }
+    var selectedApp by remember { mutableStateOf<AppItem?>(null) }
+    var extracting by remember { mutableStateOf(false) }
+    var exportResult by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var peerPicker by remember { mutableStateOf<PeerPickerRequest?>(null) }
+    var addPeerDialog by remember { mutableStateOf(false) }
+    var renameDialog by remember { mutableStateOf(false) }
+    var showPermDialog by remember { mutableStateOf(false) }
+    var pendingInstall by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var batchStart by remember { mutableStateOf<Long?>(null) }
+    var batchTitle by remember { mutableStateOf("") }
+    var canInstall by remember { mutableStateOf(ApkInstaller.canInstall(context)) }
+    var obbCanWrite by remember { mutableStateOf(ObbInstaller.hasAccess(context)) }
+    var peerForFiles by remember { mutableStateOf<Peer?>(null) }
+    var deviceName by remember { mutableStateOf(app.prefs.deviceName) }
+
+    val peers by engine.peers.collectAsState()
+    val sharedFiles by engine.shared.collectAsState()
+    val incoming by engine.incoming.collectAsState()
+    val transfers by engine.transfers.collectAsState()
+    val outgoing by engine.outgoing.collectAsState()
+    val installUi by InstallCenter.ui.collectAsState()
+    val obbPrompt by InstallCenter.obbPrompt.collectAsState()
+    val resumeTick by app.resumeTick.collectAsState()
+    val ips = remember { NetUtils.netInfo().ips }
+    val serverPort = engine.serverPort
+
+    LaunchedEffect(Unit) {
+        if (apps == null) apps = InstalledApps.load(context)
+    }
+
+    LaunchedEffect(Unit) {
+        engine.events.collect { msg ->
+            scope.launch { snackbarHostState.showSnackbar(msg) }
+        }
+    }
+
+    LaunchedEffect(resumeTick) {
+        canInstall = ApkInstaller.canInstall(context)
+        obbCanWrite = ObbInstaller.hasAccess(context)
+        val pending = pendingInstall
+        if (pending != null && canInstall) {
+            pendingInstall = null
+            pending()
+        }
+    }
+
+    LaunchedEffect(installUi) {
+        val ui = installUi
+        if (ui is InstallUi.Done && ui.success) {
+            scope.launch { snackbarHostState.showSnackbar("已安装：${ui.name}") }
+        }
+    }
+
+    LaunchedEffect(outgoing, batchStart) {
+        val start = batchStart ?: return@LaunchedEffect
+        val rel = outgoing.filter { it.time >= start - 1500 }
+        if (rel.isNotEmpty() && rel.none { it.status == OutgoingStatus.PENDING }) {
+            delay(2600)
+            if (batchStart == start) batchStart = null
+        }
+    }
+
+    fun launchInstall(files: List<File>) {
+        if (files.isEmpty()) return
+        scope.launch {
+            for (f in files) {
+                InstallCenter.setUi(InstallUi.Busy("准备安装…", f.name))
+                val res = ApkInstaller.install(context, f)
+                InstallCenter.setUi(InstallUi.Done(res.success, f.name, res.message))
+            }
+        }
+    }
+
+    fun startInstall(files: List<File>) {
+        if (files.isEmpty()) return
+        if (!ApkInstaller.canInstall(context)) {
+            pendingInstall = { launchInstall(files) }
+            showPermDialog = true
+            return
+        }
+        launchInstall(files)
+    }
+
+    val installPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val dir = File(context.cacheDir, "local_picks/${System.currentTimeMillis()}").apply { mkdirs() }
+                val files = uriListToFiles(context, uris, dir)
+                if (files.isEmpty()) {
+                    snackbarHostState.showSnackbar("读取所选文件失败")
+                } else {
+                    startInstall(files)
+                }
+            }
+        }
+    }
+
+    val addSharedPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) engine.addSharedUris(uris)
+    }
+
+    val writePermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        obbCanWrite = ObbInstaller.hasAccess(context)
+        if (granted) app.bumpResume()
+    }
+
+    val sendToPeerPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val peer = peerForFiles
+        peerForFiles = null
+        if (uris.isNotEmpty() && peer != null) {
+            batchStart = System.currentTimeMillis()
+            batchTitle = "发送文件给 ${peer.name}"
+            engine.addAndShareUris(uris, listOf(peer.id))
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            val active = transfers.count {
+                it.status == TransferStatus.DOWNLOADING || it.status == TransferStatus.INSTALLING
+            }
+            AppBottomBar(tab = tab, onSelect = { tab = it }, pendingCount = active, peerCount = peers.size)
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            AppHeader(
+                subtitle = when (tab) {
+                    0 -> "提取 · 一键共享"
+                    1 -> "局域网文件服务"
+                    else -> "安装 · 接收记录"
+                },
+                deviceName = deviceName,
+                onDeviceClick = { renameDialog = true }
+            )
+            Box(Modifier.fillMaxSize()) {
+                when (tab) {
+                    0 -> AppsScreen(
+                        apps = apps,
+                        query = query,
+                        onQueryChange = { query = it },
+                        showSystem = showSystem,
+                        onShowSystemChange = { showSystem = it },
+                        onSelectApp = { selectedApp = it }
+                    )
+
+                    1 -> ShareScreen(
+                        sharedFiles = sharedFiles,
+                        peers = peers,
+                        serverPort = serverPort,
+                        ips = ips,
+                        onAddFiles = { addSharedPicker.launch(arrayOf("*/*")) },
+                        onRemoveShared = { engine.removeShared(it.token) },
+                        onShareFile = {
+                            peerPicker = PeerPickerRequest(kind = "file", files = listOf(it), title = "共享文件")
+                        },
+                        onSendFilesToPeer = { p ->
+                            peerForFiles = p
+                            sendToPeerPicker.launch(arrayOf("*/*"))
+                        },
+                        onAddManualPeer = { addPeerDialog = true }
+                    )
+
+                    else -> TransfersScreen(
+                        installUi = installUi,
+                        canInstall = canInstall,
+                        transfers = transfers,
+                        onPickInstall = { installPicker.launch(arrayOf("*/*")) },
+                        onRetryInstall = { t ->
+                            t.localPath?.let { p -> startInstall(listOf(File(p))) }
+                        },
+                        onOpenInstallSettings = { openInstallSettings(context) }
+                    )
+                }
+            }
+        }
+    }
+
+    selectedApp?.let { item ->
+        AppActionSheet(
+            app = item,
+            extracting = extracting,
+            onDismiss = { if (!extracting) selectedApp = null },
+            onOneClickShare = {
+                peerPicker = PeerPickerRequest(kind = "app", app = item, title = "一键共享 · ${item.label}")
+                selectedApp = null
+            },
+            onExport = { asBundle ->
+                if (!extracting) {
+                    extracting = true
+                    scope.launch {
+                        val res = engine.exportApp(item.packageName, asBundle)
+                        extracting = false
+                        if (res != null) {
+                            selectedApp = null
+                            exportResult = res.outputFile.name to res.outputFile.absolutePath
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    peerPicker?.let { req ->
+        PeerPickerSheet(
+            title = req.title,
+            subtitle = req.app?.let { "应用 · v${it.versionName.ifEmpty { "-" }} · ${formatSize(it.sizeBytes)}" }
+                ?: req.files.joinToString("、") { it.name }.let { if (it.length > 42) it.take(42) + "…" else it },
+            peers = peers,
+            checkPeer = { peer ->
+                val pkg = req.app?.packageName
+                if (pkg != null) engine.checkPeerForApp(peer, pkg) else PeerCompat(CompatLevel.OK)
+            },
+            onDismiss = { peerPicker = null },
+            onAddManual = { addPeerDialog = true },
+            onSend = { ids ->
+                val start = System.currentTimeMillis()
+                peerPicker = null
+                batchStart = start
+                batchTitle = req.title
+                val appItem = req.app
+                if (appItem != null) {
+                    scope.launch { engine.shareApp(appItem.packageName, ids) }
+                } else {
+                    engine.shareFiles(req.files, ids)
+                }
+            }
+        )
+    }
+
+    batchStart?.let { start ->
+        val rel = outgoing.filter { it.time >= start - 1500 }
+        SendingDialog(title = batchTitle, items = rel, onDismiss = { batchStart = null })
+    }
+
+    incoming?.let { payload ->
+        IncomingShareDialog(
+            payload = payload,
+            onAccept = {
+                engine.acceptIncoming()
+                tab = 2
+            },
+            onDecline = { engine.declineIncoming() }
+        )
+    }
+
+    if (showPermDialog) {
+        InstallPermissionDialog(
+            onDismiss = {
+                showPermDialog = false
+                pendingInstall = null
+            },
+            onOpenSettings = {
+                showPermDialog = false
+                openInstallSettings(context)
+            }
+        )
+    }
+
+    obbPrompt?.let { prompt ->
+        ObbInstallDialog(
+            prompt = prompt,
+            canWrite = obbCanWrite,
+            onRequestAccess = {
+                if (Build.VERSION.SDK_INT in 23..28) {
+                    writePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                } else {
+                    ObbInstaller.openAccessSettings(context)
+                }
+            },
+            onWithObb = { InstallCenter.answerObb(ObbChoice.WITH_OBB) },
+            onApkOnly = { InstallCenter.answerObb(ObbChoice.APK_ONLY) },
+            onCancel = { InstallCenter.answerObb(ObbChoice.CANCEL) }
+        )
+    }
+
+    if (addPeerDialog) {
+        AddPeerDialog(
+            onDismiss = { addPeerDialog = false },
+            onAdd = { host, port ->
+                addPeerDialog = false
+                engine.addManualPeer(host, port)
+            }
+        )
+    }
+
+    if (renameDialog) {
+        RenameDeviceDialog(
+            current = deviceName,
+            onDismiss = { renameDialog = false },
+            onConfirm = { n ->
+                deviceName = n
+                engine.renameDevice(n)
+                renameDialog = false
+            }
+        )
+    }
+
+    exportResult?.let { pair ->
+        ExportResultDialog(
+            name = pair.first,
+            path = pair.second,
+            onDismiss = { exportResult = null }
+        )
+    }
+}
