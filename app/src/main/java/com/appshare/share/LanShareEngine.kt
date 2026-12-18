@@ -457,6 +457,18 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         discovery.start()
         wifiDirect.register()
         _running.value = true
+        requestTileUpdate()
+    }
+
+    /** 通知系统刷新快捷设置磁贴的显示状态 */
+    private fun requestTileUpdate() {
+        try {
+            android.service.quicksettings.TileService.requestListeningState(
+                context.applicationContext,
+                android.content.ComponentName(context.applicationContext, com.appshare.service.ShareTileService::class.java)
+            )
+        } catch (_: Exception) {
+        }
     }
 
     /** 停止局域网共享：关闭 HTTP 服务、UDP 发现与 WLAN 直连监听（快捷设置磁贴可一键启停） */
@@ -484,6 +496,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         multicastLock = null
         p2pHosts.clear()
         _running.value = false
+        requestTileUpdate()
     }
 
     /** 取消当前所有进行中的传输会话（通知栏「全部取消」/ App 内统一取消） */

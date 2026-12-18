@@ -1,6 +1,5 @@
 package com.appshare.util
 
-import android.util.Base64
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -14,6 +13,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
+import java.util.Base64
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -37,10 +37,10 @@ object TransferCrypto {
     }
 
     fun privateKeyFromBase64(b64: String): PrivateKey =
-        KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(Base64.decode(b64, Base64.NO_WRAP)))
+        KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(b64)))
 
     fun publicKeyFromBase64(b64: String): PublicKey =
-        KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.decode(b64, Base64.NO_WRAP)))
+        KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(b64)))
 
     /** ECDH + HKDF 派生会话密钥；对端公钥无效时返回 null（降级明文） */
     fun deriveKey(privateKey: PrivateKey, remotePubBase64: String, requestId: String): ByteArray? {

@@ -9,12 +9,36 @@ import androidx.core.content.ContextCompat
 import com.appshare.App
 import com.appshare.I18n
 import com.appshare.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /** 快捷设置磁贴：一键开启 / 关闭 appShare 局域网共享服务 */
 class ShareTileService : TileService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var runningJob: Job? = null
+
     override fun onStartListening() {
         super.onStartListening()
         updateTile()
+        runningJob?.cancel()
+        runningJob = scope.launch {
+            (application as App).engine.running.collect { updateTile() }
+        }
+    }
+
+    override fun onStopListening() {
+        super.onStopListening()
+        runningJob?.cancel()
+        runningJob = null
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        scope.cancel()
     }
 
     override fun onClick() {
@@ -27,10 +51,14 @@ class ShareTileService : TileService() {
             } catch (_: Exception) {
             }
         } else {
+            // 同步启动引擎，保证磁贴状态立即刷新；前台服务负责保活与通知
+            try {
+                app.engine.start()
+            } catch (_: Exception) {
+            }
             try {
                 ContextCompat.startForegroundService(this, Intent(this, ShareService::class.java))
             } catch (_: Exception) {
-                app.engine.start()
             }
         }
         updateTile()
@@ -46,7 +74,7 @@ class ShareTileService : TileService() {
         } catch (_: Exception) {
         }
         if (Build.VERSION.SDK_INT >= 29) {
-            tile.subtitle = I18n.t(if (running) I18n.t("局域网共享已开启") else I18n.t("局域网共享已关闭"))
+            tile.subtitle = if (running) I18n.t("局域网共享已开启") else I18n.t("局域网共享已关闭")
         }
         tile.updateTile()
     }

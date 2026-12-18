@@ -21,8 +21,8 @@ android {
         applicationId = "com.appshare"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.1.0"
     }
 
     buildTypes {
@@ -30,7 +30,8 @@ android {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = if (keystorePropsFile.exists()) {
                 signingConfigs.create("release") {
                     storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
@@ -96,4 +97,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
+
+    testImplementation("junit:junit:4.13.2")
 }
