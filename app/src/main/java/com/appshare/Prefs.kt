@@ -67,6 +67,13 @@ class Prefs(context: Context) {
 
     fun isTrustedId(id: String): Boolean = id.isNotBlank() && loadTrusted().any { it.id == id }
 
+    /** 接收端安装应用成功后是否自动删除安装包 */
+    var autoDeleteAfterInstall: Boolean
+        get() = sp.getBoolean("auto_delete_after_install", true)
+        set(value) {
+            sp.edit().putBoolean("auto_delete_after_install", value).apply()
+        }
+
     // ---------------- 设备加密身份（ECDH P-256 密钥对，首次使用时生成并持久化） ----------------
 
     @Volatile

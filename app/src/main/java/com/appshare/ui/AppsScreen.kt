@@ -21,6 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -30,9 +33,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,11 +68,18 @@ fun AppsScreen(
     showSystem: Boolean,
     onShowSystemChange: (Boolean) -> Unit,
     onSelectApp: (AppItem) -> Unit,
+    onBatchShare: (List<AppItem>) -> Unit = {},
 ) {
     val filtered = remember(apps, query, showSystem) {
         val list = apps ?: emptyList()
         val q = query.trim().lowercase()
         list.filter { (showSystem || !it.isSystem) && (q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)) }
+    }
+    var selectionMode by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<String>() }
+    LaunchedEffect(apps) {
+        val exists = apps?.map { it.packageName }?.toSet() ?: emptySet()
+        selected.retainAll(exists)
     }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -85,22 +101,77 @@ fun AppsScreen(
             Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "共 ${filtered.size} 个应用",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
-            FilterChip(
-                selected = showSystem,
-                onClick = { onShowSystemChange(!showSystem) },
-                label = { Text("显示系统应用", fontSize = 12.sp) },
-                shape = RoundedCornerShape(50),
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+            if (selectionMode) {
+                Text(
+                    "已选 ${selected.size} 个应用",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
                 )
-            )
+                TextButton(
+                    onClick = {
+                        if (filtered.isEmpty()) return@TextButton
+                        val allSelected = filtered.all { it.packageName in selected }
+                        if (allSelected) selected.removeAll(filtered.map { it.packageName }.toSet())
+                        else selected.addAll(filtered.map { it.packageName }.filter { it !in selected })
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) { Text("全选", fontSize = 12.sp) }
+                TextButton(
+                    onClick = {
+                        selectionMode = false
+                        selected.clear()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) { Text("取消", fontSize = 12.sp) }
+            } else {
+                Text(
+                    "共 ${filtered.size} 个应用",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        selectionMode = true
+                        selected.clear()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) { Text("多选", fontSize = 12.sp) }
+                FilterChip(
+                    selected = showSystem,
+                    onClick = { onShowSystemChange(!showSystem) },
+                    label = { Text("显示系统应用", fontSize = 12.sp) },
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                )
+            }
+        }
+        if (selectionMode) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Button(
+                    onClick = {
+                        val chosen = apps.orEmpty().filter { it.packageName in selected }
+                        if (chosen.isNotEmpty()) onBatchShare(chosen)
+                        selectionMode = false
+                        selected.clear()
+                    },
+                    enabled = selected.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (selected.isEmpty()) "请选择要共享的应用" else "一键共享 ${selected.size} 个应用",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
         if (apps == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -122,7 +193,19 @@ fun AppsScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(filtered, key = { it.packageName }) { app ->
-                        AppRow(app) { onSelectApp(app) }
+                        AppRow(
+                            app = app,
+                            onClick = {
+                                if (selectionMode) {
+                                    if (app.packageName in selected) selected.remove(app.packageName)
+                                    else selected.add(app.packageName)
+                                } else {
+                                    onSelectApp(app)
+                                }
+                            },
+                            selectionMode = selectionMode,
+                            selected = app.packageName in selected
+                        )
                     }
                     if (filtered.isEmpty()) {
                         item { EmptyCard(Icons.Rounded.Search, "没有匹配的应用", "下拉刷新或换个关键词试试") }
@@ -134,12 +217,20 @@ fun AppsScreen(
 }
 
 @Composable
-fun AppRow(app: AppItem, onClick: () -> Unit) {
+fun AppRow(
+    app: AppItem,
+    onClick: () -> Unit,
+    selectionMode: Boolean = false,
+    selected: Boolean = false
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surface)
+            .background(
+                if (selectionMode && selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                else MaterialTheme.colorScheme.surface
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -190,12 +281,16 @@ fun AppRow(app: AppItem, onClick: () -> Unit) {
                 }
             }
         }
-        Icon(
-            Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(18.dp)
-        )
+        if (selectionMode) {
+            Checkbox(checked = selected, onCheckedChange = null)
+        } else {
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 

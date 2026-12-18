@@ -145,6 +145,14 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
 
     // ---------------- 接收安全：动态 PIN + 信任设备 ----------------
 
+    private val _autoDeleteAfterInstall = MutableStateFlow(prefs.autoDeleteAfterInstall)
+    val autoDeleteAfterInstall: StateFlow<Boolean> = _autoDeleteAfterInstall
+
+    fun setAutoDeleteAfterInstall(enabled: Boolean) {
+        prefs.autoDeleteAfterInstall = enabled
+        _autoDeleteAfterInstall.value = enabled
+    }
+
     private val _trusted = MutableStateFlow(prefs.loadTrusted())
     val trustedDevices: StateFlow<List<TrustedDevice>> = _trusted
 
@@ -649,6 +657,69 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             true
         } catch (e: Exception) {
             _events.tryEmit("提取应用失败：${e.message}")
+            false
+        }
+    }
+
+    /** 多应用批量一键共享：逐个提取应用并合并为一次共享请求发送给所选设备 */
+    suspend fun shareApps(packages: List<String>, peerIds: List<String>): Boolean {
+        if (packages.isEmpty() || peerIds.isEmpty()) return false
+        return try {
+            val candidates = peers.value.filter { it.id in peerIds }
+            val allowedIds = if (candidates.isNotEmpty()) {
+                coroutineScope {
+                    candidates.map { p ->
+                        async {
+                            var ok = true
+                            for (pkg in packages) {
+                                if (appFacts(pkg) != null && checkPeerForApp(p, pkg).blocked) {
+                                    ok = false
+                                    break
+                                }
+                            }
+                            p.id to ok
+                        }
+                    }.awaitAll()
+                }.filter { it.second }.map { it.first }
+            } else emptyList()
+            if (allowedIds.isEmpty()) {
+                _events.tryEmit("所选设备无法安装所选应用，已取消发送")
+                return false
+            }
+            val items = ArrayList<ShareItem>()
+            val baseDir = File(outgoingDir, "apps_${System.currentTimeMillis()}")
+            for (pkg in packages) {
+                try {
+                    val asBundle = ApkExtractor.hasSplits(context, pkg)
+                    val extracted = ApkExtractor.extract(context, pkg, asBundle, File(baseDir, pkg))
+                    if (!extracted.outputFile.exists() || extracted.outputFile.length() <= 0) continue
+                    val token = UUID.randomUUID().toString()
+                    val item = ShareItem(
+                        token = token,
+                        name = extracted.outputFile.name,
+                        size = extracted.outputFile.length(),
+                        kind = "app",
+                        label = extracted.label,
+                        packageName = extracted.packageName,
+                        versionName = extracted.versionName
+                    )
+                    registry[token] = FileEntry(
+                        token, extracted.outputFile, item.name, item.size, "app",
+                        extracted.label, extracted.packageName, extracted.versionName, persistent = false
+                    )
+                    items.add(item)
+                } catch (_: Exception) {
+                }
+            }
+            if (items.isEmpty()) {
+                _events.tryEmit("提取应用失败")
+                return false
+            }
+            val title = if (items.size == 1) (items[0].label ?: items[0].name) else "${items.size} 个应用"
+            shareItems(items, title, allowedIds)
+            true
+        } catch (e: Exception) {
+            _events.tryEmit("批量共享失败：${e.message}")
             false
         }
     }
@@ -1535,14 +1606,31 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     if (item.kind == "app") {
                         updateTransfer(id) { it.copy(status = TransferStatus.INSTALLING, message = "正在安装…") }
                         val res = ApkInstaller.install(context, dest)
-                        updateTransfer(id) {
-                            it.copy(
-                                status = if (res.success) TransferStatus.INSTALLED else TransferStatus.FAILED,
-                                message = res.message
-                            )
+                        if (res.success && prefs.autoDeleteAfterInstall) {
+                            // 安装成功后自动清理安装包（缓存副本 + 下载目录副本）
+                            try {
+                                dest.delete()
+                            } catch (_: Exception) {
+                            }
+                            deleteDownloadedCopy(safeName)
+                            updateTransfer(id) {
+                                it.copy(
+                                    status = TransferStatus.INSTALLED,
+                                    message = "已安装 · 已自动删除安装包",
+                                    localPath = null
+                                )
+                            }
+                            InstallCenter.setUi(InstallUi.Done(true, item.label ?: item.name, res.message + "，已自动删除安装包"))
+                        } else {
+                            updateTransfer(id) {
+                                it.copy(
+                                    status = if (res.success) TransferStatus.INSTALLED else TransferStatus.FAILED,
+                                    message = res.message
+                                )
+                            }
+                            InstallCenter.setUi(InstallUi.Done(res.success, item.label ?: item.name, res.message))
+                            if (!res.success) _events.tryEmit("安装失败：${res.message}")
                         }
-                        InstallCenter.setUi(InstallUi.Done(res.success, item.label ?: item.name, res.message))
-                        if (!res.success) _events.tryEmit("安装失败：${res.message}")
                     } else {
                         updateTransfer(id) {
                             it.copy(
@@ -1622,6 +1710,41 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /** 删除保存到「下载/appShare」的同名副本（安装后自动删包用） */
+    private fun deleteDownloadedCopy(name: String) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                val ids = ArrayList<Long>()
+                resolver.query(
+                    uri,
+                    arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.RELATIVE_PATH),
+                    null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val n = c.getString(1)
+                        val rel = c.getString(2) ?: ""
+                        if (n == name && rel.contains("appShare")) ids.add(c.getLong(0))
+                    }
+                }
+                for (id in ids) {
+                    try {
+                        resolver.delete(android.content.ContentUris.withAppendedId(uri, id), null, null)
+                    } catch (_: Exception) {
+                    }
+                }
+            } else {
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "appShare"
+                )
+                File(dir, name).delete()
+            }
+        } catch (_: Exception) {
         }
     }
 

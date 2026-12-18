@@ -53,6 +53,7 @@ import java.io.File
 data class PeerPickerRequest(
     val kind: String,
     val app: AppItem? = null,
+    val apps: List<AppItem> = emptyList(),
     val files: List<SharedFile> = emptyList(),
     val text: String? = null,
     val title: String = ""
@@ -108,6 +109,7 @@ fun AppRoot() {
     val systemShare by engine.systemShare.collectAsState()
     val pinPrompt by engine.pinPrompt.collectAsState()
     val trustedDevices by engine.trustedDevices.collectAsState()
+    val autoDeleteInstall by engine.autoDeleteAfterInstall.collectAsState()
     val ips = remember { NetUtils.netInfo().ips }
     val serverPort = engine.serverPort
 
@@ -257,7 +259,14 @@ fun AppRoot() {
                         onQueryChange = { query = it },
                         showSystem = showSystem,
                         onShowSystemChange = { showSystem = it },
-                        onSelectApp = { selectedApp = it }
+                        onSelectApp = { selectedApp = it },
+                        onBatchShare = { apps ->
+                            peerPicker = PeerPickerRequest(
+                                kind = "apps",
+                                apps = apps,
+                                title = "一键共享 ${apps.size} 个应用"
+                            )
+                        }
                     )
 
                     1 -> ShareScreen(
@@ -291,6 +300,8 @@ fun AppRoot() {
                         installUi = installUi,
                         canInstall = canInstall,
                         transfers = transfers,
+                        autoDeleteAfterInstall = autoDeleteInstall,
+                        onAutoDeleteChange = { engine.setAutoDeleteAfterInstall(it) },
                         onPickInstall = { installPicker.launch(arrayOf("*/*")) },
                         onRetryInstall = { t ->
                             t.localPath?.let { p -> startInstall(listOf(File(p))) }
@@ -335,6 +346,11 @@ fun AppRoot() {
     peerPicker?.let { req ->
         val subtitle = when {
             req.app != null -> "应用 · v${req.app.versionName.ifEmpty { "-" }} · ${formatSize(req.app.sizeBytes)}"
+            req.apps.isNotEmpty() -> {
+                val names = req.apps.take(3).joinToString("、") { it.label }
+                val suffix = if (req.apps.size > 3) " 等 ${req.apps.size} 个应用" else " · ${req.apps.size} 个应用"
+                names.let { if (it.length > 30) it.take(30) + "…" else it } + suffix
+            }
             req.kind == "text" -> "文本 · ${req.text.orEmpty().length} 字 · ${com.appshare.util.textPreview(req.text.orEmpty(), 24)}"
             else -> req.files.joinToString("、") { it.name }.let { if (it.length > 42) it.take(42) + "…" else it }
         }
@@ -344,7 +360,21 @@ fun AppRoot() {
             peers = peers,
             checkPeer = { peer ->
                 val pkg = req.app?.packageName
-                if (pkg != null) engine.checkPeerForApp(peer, pkg) else PeerCompat(CompatLevel.OK)
+                when {
+                    pkg != null -> engine.checkPeerForApp(peer, pkg)
+                    req.apps.isNotEmpty() -> {
+                        var blocked: PeerCompat? = null
+                        for (a in req.apps) {
+                            val r = engine.checkPeerForApp(peer, a.packageName)
+                            if (r.blocked) {
+                                blocked = r
+                                break
+                            }
+                        }
+                        blocked ?: PeerCompat(CompatLevel.OK)
+                    }
+                    else -> PeerCompat(CompatLevel.OK)
+                }
             },
             onDismiss = { peerPicker = null },
             onAddManual = { addPeerDialog = true },
@@ -357,6 +387,8 @@ fun AppRoot() {
                 val appItem = req.app
                 if (appItem != null) {
                     scope.launch { engine.shareApp(appItem.packageName, ids) }
+                } else if (req.apps.isNotEmpty()) {
+                    scope.launch { engine.shareApps(req.apps.map { it.packageName }, ids) }
                 } else if (req.kind == "text") {
                     engine.shareText(req.text.orEmpty(), ids)
                 } else {

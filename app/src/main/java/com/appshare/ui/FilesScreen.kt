@@ -40,6 +40,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,6 +74,8 @@ fun FilesScreen(
     installUi: InstallUi,
     canInstall: Boolean,
     transfers: List<TransferItem>,
+    autoDeleteAfterInstall: Boolean,
+    onAutoDeleteChange: (Boolean) -> Unit,
     onPickInstall: () -> Unit,
     onRetryInstall: (TransferItem) -> Unit,
     onCancelTransfer: (TransferItem) -> Unit,
@@ -87,7 +90,9 @@ fun FilesScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item { InstallCard(installUi, onPickInstall) }
+        item {
+            InstallCard(installUi, onPickInstall, autoDeleteAfterInstall, onAutoDeleteChange)
+        }
         if (!canInstall) {
             item { PermissionBanner(onOpenInstallSettings) }
         }
@@ -137,7 +142,12 @@ fun FilesScreen(
 }
 
 @Composable
-private fun InstallCard(installUi: InstallUi, onPickInstall: () -> Unit) {
+private fun InstallCard(
+    installUi: InstallUi,
+    onPickInstall: () -> Unit,
+    autoDeleteAfterInstall: Boolean,
+    onAutoDeleteChange: (Boolean) -> Unit
+) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -184,6 +194,19 @@ private fun InstallCard(installUi: InstallUi, onPickInstall: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             Text("选择安装包", fontWeight = FontWeight.SemiBold)
         }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("安装后自动删除安装包", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "安装成功后自动清理手机里的安装包副本",
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(checked = autoDeleteAfterInstall, onCheckedChange = onAutoDeleteChange)
+        }
+        Spacer(Modifier.height(10.dp))
         when (installUi) {
             is InstallUi.Busy -> {
                 Spacer(Modifier.height(12.dp))
@@ -432,7 +455,7 @@ private fun TransferCard(
             TransferStatus.INSTALLED -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("已安装", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t.message ?: "已安装", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TransferStatus.SAVED -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
