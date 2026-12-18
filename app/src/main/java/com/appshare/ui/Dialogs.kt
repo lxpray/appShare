@@ -234,6 +234,16 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 17.sp
                     )
+                    if (payload.items.any { it.kind != "text" }) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (payload.enc) "文件传输已加密 · AES-256-GCM"
+                            else "文件传输未加密（对方版本较旧）",
+                            fontSize = 11.sp,
+                            color = if (payload.enc) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
                 Spacer(Modifier.height(18.dp))
                 when {

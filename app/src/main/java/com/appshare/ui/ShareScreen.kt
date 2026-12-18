@@ -387,6 +387,9 @@ private fun SessionCard(
                     buildString {
                         append(if (outgoing) "目标设备：" else "来源设备：")
                         append(session.peerName)
+                        if (session.files.any { it.kind != "text" }) {
+                            append(if (session.encrypted) " · 已加密" else " · 未加密")
+                        }
                         append(" · ")
                         append(
                             when (session.status) {

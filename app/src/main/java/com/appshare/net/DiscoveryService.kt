@@ -33,6 +33,7 @@ class DiscoveryService(
     private val selfModel: String,
     private val httpPort: () -> Int,
     private val selfCaps: () -> DeviceProfile,
+    private val selfPub: () -> String = { "" },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val peerMap = ConcurrentHashMap<String, Peer>()
@@ -58,7 +59,7 @@ class DiscoveryService(
             id = id, name = ping.name, model = ping.model, host = host, port = port,
             lastSeen = System.currentTimeMillis(), manual = true,
             abis = ping.caps.abis, sdk = ping.caps.sdk, freeBytes = ping.caps.freeBytes,
-            canInstall = ping.caps.canInstall
+            canInstall = ping.caps.canInstall, pubKey = ping.pubKey
         )
         publish()
     }
@@ -105,6 +106,7 @@ class DiscoveryService(
         put("model", selfModel)
         put("port", httpPort())
         Protocol.putCaps(this, selfCaps())
+        selfPub().takeIf { it.isNotBlank() }?.let { put("pub", it) }
     }.toString().toByteArray(Charsets.UTF_8)
 
     private suspend fun runLoop() {
@@ -182,7 +184,8 @@ class DiscoveryService(
             abis = caps.abis,
             sdk = caps.sdk,
             freeBytes = caps.freeBytes,
-            canInstall = caps.canInstall
+            canInstall = caps.canInstall,
+            pubKey = o.optString("pub", "")
         )
         peerMap[id] = peer
         if (isNew) {

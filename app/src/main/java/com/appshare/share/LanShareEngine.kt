@@ -42,6 +42,7 @@ import com.appshare.net.ShareClient
 import com.appshare.net.ShareOutcome
 import com.appshare.util.DeviceCaps
 import com.appshare.util.Notifier
+import com.appshare.util.TransferCrypto
 import com.appshare.util.queryDisplayName
 import com.appshare.util.sanitizeFileName
 import com.appshare.util.textPreview
@@ -105,7 +106,8 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         private set
 
     private val discovery = DiscoveryService(
-        selfId, { selfName }, selfModel, { serverPort }, { DeviceCaps.snapshot(context) }
+        selfId, { selfName }, selfModel, { serverPort }, { DeviceCaps.snapshot(context) },
+        selfPub = { prefs.publicKeyBase64() }
     )
     val peers: StateFlow<List<Peer>> = discovery.peers
 
@@ -209,6 +211,10 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         var peerHost: String? = null
         @Volatile
         var peerPort: Int = 0
+
+        /** 本次会话的文件传输加密密钥（null 表示明文） */
+        @Volatile
+        var key: ByteArray? = null
 
         fun isCancelled(token: String?): Boolean =
             cancelAll.get() || (token != null && cancelledTokens.containsKey(token))
@@ -678,9 +684,14 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 launch {
                     val reqId = UUID.randomUUID().toString()
                     val outId = UUID.randomUUID().toString()
+                    val hasFileItems = items.any { it.kind != "text" }
+                    val encKey = if (hasFileItems && peer.pubKey.isNotBlank()) {
+                        TransferCrypto.deriveKey(prefs.privateKey(), peer.pubKey, reqId)
+                    } else null
                     runtimes[reqId] = SessionRuntime().apply {
                         peerHost = peer.host
                         peerPort = peer.port
+                        key = encKey
                     }
                     addSession(
                         TransferSession(
@@ -691,7 +702,8 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                             files = items.map {
                                 SessionFile(it.token, it.label ?: it.name, it.kind, it.size)
                             },
-                            status = SessionStatus.WAITING
+                            status = SessionStatus.WAITING,
+                            encrypted = encKey != null
                         )
                     )
                     val entry = OutgoingRequest(
@@ -701,7 +713,9 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     _outgoing.update { list -> (listOf(entry) + list).take(30) }
                     val payload = SharePayload(
                         requestId = reqId, fromId = selfId, fromName = selfName, fromModel = selfModel,
-                        fromPort = serverPort, fromHost = "", items = items
+                        fromPort = serverPort, fromHost = "", items = items,
+                        fromPub = if (encKey != null) prefs.publicKeyBase64() else "",
+                        enc = encKey != null
                     )
                     var pin: String? = null
                     var outcome: ShareOutcome
@@ -922,6 +936,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         put("name", selfName)
         put("model", selfModel)
         put("port", serverPort)
+        put("pub", prefs.publicKeyBase64())
         Protocol.putCaps(this, DeviceCaps.snapshot(context))
     }
 
@@ -1016,7 +1031,9 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         if (sid != null && runtime?.isCancelled(token) == true) {
             return HttpResponse(code = 410, body = "{\"error\":\"cancelled\"}".toByteArray())
         }
-        val length = entry.file.length()
+        val encKey = runtime?.key
+        val plainLen = entry.file.length()
+        val length = if (encKey != null) TransferCrypto.cipherLength(plainLen) else plainLen
         val hasRange = !rangeHeader.isNullOrBlank() && rangeHeader.trim().startsWith("bytes=")
         val range = if (hasRange) parseRange(rangeHeader, length) else null
         if (hasRange && range == null) {
@@ -1029,14 +1046,22 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         val start = range?.first ?: 0L
         val end = range?.second ?: (length - 1)
         val partial = range != null
+        if (encKey != null && start % TransferCrypto.CIPHER_CHUNK != 0L) {
+            return HttpResponse(
+                code = 416,
+                body = "{\"error\":\"range\"}".toByteArray(),
+                extraHeaders = mapOf("Content-Range" to "bytes */$length")
+            )
+        }
         val respLength = if (length == 0L) 0L else end - start + 1
         val ascii = entry.name.filter { it.code in 32..126 && it != '"' }.ifEmpty { "download" }
+        val plainStart = if (encKey != null) (start / TransferCrypto.CIPHER_CHUNK) * TransferCrypto.CHUNK else start
         val stream: ((OutputStream) -> Unit)? = if (sid == null && !partial) null else { out ->
             if (sid == null || runtime?.isCancelled(token) != true) {
                 if (sid != null) {
                     updateSessionFile(sid, token) { f ->
                         val st = if (f.state == FileTransferState.PENDING) FileTransferState.TRANSFERRING else f.state
-                        f.copy(state = st, bytes = maxOf(f.bytes, start))
+                        f.copy(state = st, bytes = maxOf(f.bytes, plainStart))
                     }
                     _sessions.update { list ->
                         list.map { s ->
@@ -1045,29 +1070,68 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     }
                 }
                 java.io.RandomAccessFile(entry.file, "r").use { raf ->
-                    raf.seek(start)
                     val buf = ByteArray(64 * 1024)
-                    var done = start
+                    var done = plainStart
                     var remaining = respLength
                     var cancelled = false
-                    while (remaining > 0) {
-                        if (sid != null && runtime?.isCancelled(token) == true) {
-                            cancelled = true
-                            break
+                    if (encKey != null) {
+                        // 加密分支：按 64KB 明文块 AES-256-GCM 加密后发送，Range 偏移对应密文块边界
+                        val prefix = TransferCrypto.noncePrefix(encKey)
+                        var chunkIdx = (start / TransferCrypto.CIPHER_CHUNK).toInt()
+                        raf.seek(chunkIdx.toLong() * TransferCrypto.CHUNK)
+                        while (remaining > 0) {
+                            if (sid != null && runtime?.isCancelled(token) == true) {
+                                cancelled = true
+                                break
+                            }
+                            val want = minOf(TransferCrypto.CHUNK.toLong(), plainLen - raf.filePointer).toInt()
+                            if (want <= 0) break
+                            var filled = 0
+                            while (filled < want) {
+                                val n = raf.read(buf, filled, want - filled)
+                                if (n < 0) break
+                                filled += n
+                            }
+                            if (filled <= 0) break
+                            val ct = TransferCrypto.encryptChunk(encKey, prefix, chunkIdx, buf, filled)
+                            val toSend = minOf(ct.size.toLong(), remaining).toInt()
+                            if (toSend > 0) out.write(ct, 0, toSend)
+                            remaining -= toSend
+                            done += filled
+                            chunkIdx++
+                            if (sid != null && progressThrottleOk("s:$sid:$token")) {
+                                val spd = speedOf("s:$sid:$token", done)
+                                updateSessionFile(sid, token) { f ->
+                                    f.copy(
+                                        bytes = done.coerceAtMost(plainLen),
+                                        state = FileTransferState.TRANSFERRING,
+                                        speedBps = spd
+                                    )
+                                }
+                            }
+                            if (toSend < ct.size) break
                         }
-                        val n = raf.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        remaining -= n
-                        if (sid != null && progressThrottleOk("s:$sid:$token")) {
-                            val spd = speedOf("s:$sid:$token", done)
-                            updateSessionFile(sid, token) { f ->
-                                f.copy(
-                                    bytes = done.coerceAtMost(length),
-                                    state = FileTransferState.TRANSFERRING,
-                                    speedBps = spd
-                                )
+                    } else {
+                        raf.seek(start)
+                        while (remaining > 0) {
+                            if (sid != null && runtime?.isCancelled(token) == true) {
+                                cancelled = true
+                                break
+                            }
+                            val n = raf.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            remaining -= n
+                            if (sid != null && progressThrottleOk("s:$sid:$token")) {
+                                val spd = speedOf("s:$sid:$token", done)
+                                updateSessionFile(sid, token) { f ->
+                                    f.copy(
+                                        bytes = done.coerceAtMost(plainLen),
+                                        state = FileTransferState.TRANSFERRING,
+                                        speedBps = spd
+                                    )
+                                }
                             }
                         }
                     }
@@ -1080,8 +1144,8 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         when {
                             cancelled || runtime?.isCancelled(token) == true ->
                                 markSessionFile(sid, token, FileTransferState.CANCELLED)
-                            length > 0 && done >= length -> {
-                                markSessionFile(sid, token, FileTransferState.DONE, bytes = length)
+                            plainLen > 0 && done >= plainLen -> {
+                                markSessionFile(sid, token, FileTransferState.DONE, bytes = plainLen)
                                 settleSession(sid)
                             }
                             else -> {
@@ -1295,9 +1359,13 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
 
     private suspend fun receive(p: SharePayload) {
         val sid = p.requestId
+        val encKey = if (p.enc && p.fromPub.isNotBlank()) {
+            TransferCrypto.deriveKey(prefs.privateKey(), p.fromPub, sid)
+        } else null
         val runtime = SessionRuntime().apply {
             peerHost = p.fromHost
             peerPort = p.fromPort
+            key = encKey
         }
         runtimes[sid] = runtime
         val title = if (p.items.size == 1) (p.items[0].label ?: p.items[0].name) else "${p.items.size} 个文件"
@@ -1310,7 +1378,8 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 files = p.items.map {
                     SessionFile(it.token, it.label ?: it.name, it.kind, it.size, state = FileTransferState.PENDING)
                 },
-                status = SessionStatus.TRANSFERRING
+                status = SessionStatus.TRANSFERRING,
+                encrypted = encKey != null
             )
         )
         try {
@@ -1358,7 +1427,8 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         peerName = p.fromName, totalBytes = item.size,
                         status = if (cancelledBeforeStart) TransferStatus.CANCELLED else TransferStatus.DOWNLOADING,
                         message = if (cancelledBeforeStart) "已取消" else null,
-                        sessionId = sid, token = item.token
+                        sessionId = sid, token = item.token,
+                        encrypted = encKey != null
                     )
                 )
                 if (cancelledBeforeStart) {
@@ -1374,14 +1444,27 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     while (true) {
                         attempt++
                         try {
-                            val existing = if (part.exists()) part.length() else 0L
+                            val partLen = if (part.exists()) part.length() else 0L
+                            // 加密传输按块续传：.part 是已解密的明文，丢弃不完整的最后一块，
+                            // Range 起点换算成对应的密文块边界偏移
+                            val startOffset: Long = if (encKey != null) {
+                                val alignedPlain = (partLen / TransferCrypto.CHUNK) * TransferCrypto.CHUNK
+                                if (alignedPlain != partLen) {
+                                    try {
+                                        java.io.RandomAccessFile(part, "rw").use { it.setLength(alignedPlain) }
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                                if (alignedPlain <= 0L) 0L
+                                else (alignedPlain / TransferCrypto.CHUNK) * TransferCrypto.CIPHER_CHUNK
+                            } else partLen
                             downloaded = ShareClient.download(
                                 host = p.fromHost,
                                 port = p.fromPort,
                                 token = item.token,
                                 dest = part,
                                 sid = sid,
-                                startOffset = existing,
+                                startOffset = startOffset,
                                 shouldCancel = { runtime.isCancelled(item.token) },
                                 onProgress = { got, total ->
                                     val totalKnown = if (total > 0) total else item.size
@@ -1406,7 +1489,9 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                                             )
                                         }
                                     }
-                                }
+                                },
+                                key = encKey,
+                                plainTotal = if (item.size > 0) item.size else 0L
                             )
                             break
                         } catch (e: DownloadCancelledException) {
@@ -1460,7 +1545,10 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         if (!res.success) _events.tryEmit("安装失败：${res.message}")
                     } else {
                         updateTransfer(id) {
-                            it.copy(status = TransferStatus.SAVED, message = "已保存到 下载/appShare")
+                            it.copy(
+                                status = TransferStatus.SAVED,
+                                message = if (encKey != null) "已保存到 下载/appShare · 已加密传输" else "已保存到 下载/appShare"
+                            )
                         }
                         _events.tryEmit("已接收文件：${item.name}")
                     }

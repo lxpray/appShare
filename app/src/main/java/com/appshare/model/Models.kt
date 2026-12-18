@@ -20,7 +20,9 @@ data class Peer(
     val abis: List<String> = emptyList(),
     val sdk: Int = 0,
     val freeBytes: Long = -1L,
-    val canInstall: Boolean = true
+    val canInstall: Boolean = true,
+    /** 设备加密公钥（Base64 X.509），旧版对端为空表示不支持加密 */
+    val pubKey: String = ""
 )
 
 /** 对方设备上同名应用的安装状态（/api/appinfo 返回） */
@@ -51,7 +53,11 @@ data class SharePayload(
     val fromModel: String,
     val fromPort: Int,
     val fromHost: String,
-    val items: List<ShareItem>
+    val items: List<ShareItem>,
+    /** 发送方加密公钥（Base64），enc=true 时用于协商文件传输密钥 */
+    val fromPub: String = "",
+    /** 本次传输的文件是否加密（双方都支持时启用，否则降级明文） */
+    val enc: Boolean = false
 )
 
 enum class OutgoingStatus { PENDING, ACCEPTED, REJECTED, FAILED }
@@ -91,7 +97,9 @@ data class TransferItem(
     val sessionId: String? = null,
     val token: String? = null,
     /** kind == "text" 时的文本内容 */
-    val text: String? = null
+    val text: String? = null,
+    /** 文件是否经 AES-256-GCM 加密传输（否则为降级明文） */
+    val encrypted: Boolean = false
 )
 
 /** 传输中卡片：单个文件的状态 */
@@ -125,7 +133,9 @@ data class TransferSession(
     val files: List<SessionFile>,
     val status: SessionStatus,
     val time: Long = System.currentTimeMillis(),
-    val message: String? = null
+    val message: String? = null,
+    /** 文件是否加密传输（仅对含文件/应用的会话有意义） */
+    val encrypted: Boolean = false
 )
 
 /** 受信任设备（首次 PIN 验证并信任后保存，下次共享免验证） */
@@ -215,7 +225,9 @@ object Protocol {
             put("name", p.fromName)
             put("model", p.fromModel)
             put("port", p.fromPort)
+            if (p.fromPub.isNotBlank()) put("pub", p.fromPub)
         })
+        if (p.enc) put("enc", true)
         put("items", JSONArray().apply { p.items.forEach { put(itemToJson(it)) } })
     }
 
@@ -233,7 +245,9 @@ object Protocol {
                 fromModel = from.optString("model", ""),
                 fromPort = from.optInt("port", DEFAULT_HTTP_PORT),
                 fromHost = host,
-                items = items
+                items = items,
+                fromPub = from.optString("pub", ""),
+                enc = o.optBoolean("enc", false)
             )
         } catch (e: Exception) {
             null

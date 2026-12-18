@@ -66,4 +66,46 @@ class Prefs(context: Context) {
     }
 
     fun isTrustedId(id: String): Boolean = id.isNotBlank() && loadTrusted().any { it.id == id }
+
+    // ---------------- 设备加密身份（ECDH P-256 密钥对，首次使用时生成并持久化） ----------------
+
+    @Volatile
+    private var cachedPriv: java.security.PrivateKey? = null
+
+    @Volatile
+    private var cachedPubB64: String? = null
+
+    private fun ensureKeys() {
+        if (cachedPriv != null && cachedPubB64 != null) return
+        synchronized(this) {
+            if (cachedPriv != null && cachedPubB64 != null) return
+            val privB64 = sp.getString("ec_priv", null)
+            val pubB64 = sp.getString("ec_pub", null)
+            if (!privB64.isNullOrBlank() && !pubB64.isNullOrBlank()) {
+                try {
+                    cachedPriv = com.appshare.util.TransferCrypto.privateKeyFromBase64(privB64)
+                    cachedPubB64 = pubB64
+                    return
+                } catch (_: Exception) {
+                    // 损坏则重新生成
+                }
+            }
+            val kp = com.appshare.util.TransferCrypto.generateKeyPair()
+            val newPriv = android.util.Base64.encodeToString(kp.private.encoded, android.util.Base64.NO_WRAP)
+            val newPub = android.util.Base64.encodeToString(kp.public.encoded, android.util.Base64.NO_WRAP)
+            sp.edit().putString("ec_priv", newPriv).putString("ec_pub", newPub).apply()
+            cachedPriv = kp.private
+            cachedPubB64 = newPub
+        }
+    }
+
+    fun privateKey(): java.security.PrivateKey {
+        ensureKeys()
+        return cachedPriv!!
+    }
+
+    fun publicKeyBase64(): String {
+        ensureKeys()
+        return cachedPubB64!!
+    }
 }

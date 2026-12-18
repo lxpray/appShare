@@ -319,6 +319,7 @@ private fun TransferCard(
                         } else {
                             if (isApp && !t.versionName.isNullOrBlank()) append(" · v${t.versionName}")
                             if (t.label != null && t.name != t.label) append(" · ${t.name}")
+                            append(if (t.encrypted) " · 已加密" else " · 未加密")
                         }
                     },
                     fontSize = 11.sp,
