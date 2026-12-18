@@ -16,7 +16,10 @@ data class HttpRequest(
     val query: String,
     val headers: Map<String, String>,
     val body: ByteArray,
-    val remoteHost: String
+    val remoteHost: String,
+    /** 大文件流式上传时提供原始输入流（/api/upload），调用方需读取 bodyLength 字节 */
+    val bodyStream: InputStream? = null,
+    val bodyLength: Long = 0L
 )
 
 class HttpResponse(
@@ -89,8 +92,7 @@ class HttpFileServer(private val handler: (HttpRequest) -> HttpResponse) {
                     headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
                 }
             }
-            val len = headers["content-length"]?.toIntOrNull() ?: 0
-            val body = if (len in 1..8 * 1024 * 1024) readN(input, len) else ByteArray(0)
+            val bodyLen = headers["content-length"]?.toLongOrNull() ?: 0L
             val qIdx = target.indexOf('?')
             val rawPath = if (qIdx >= 0) target.substring(0, qIdx) else target
             val query = if (qIdx >= 0) target.substring(qIdx + 1) else ""
@@ -99,7 +101,14 @@ class HttpFileServer(private val handler: (HttpRequest) -> HttpResponse) {
             } catch (_: Exception) {
                 rawPath
             }
-            val req = HttpRequest(method, path, query, headers, body, socket.inetAddress?.hostAddress ?: "")
+            // 上传接口不把内容读进内存，交由处理函数从流里直接落盘
+            val streamUpload = path == "/api/upload"
+            val body = if (!streamUpload && bodyLen in 1..(8L * 1024 * 1024)) readN(input, bodyLen.toInt()) else ByteArray(0)
+            val req = HttpRequest(
+                method, path, query, headers, body, socket.inetAddress?.hostAddress ?: "",
+                bodyStream = if (streamUpload && bodyLen > 0) input else null,
+                bodyLength = if (streamUpload) bodyLen else 0L
+            )
             val resp = try {
                 handler(req)
             } catch (_: Exception) {

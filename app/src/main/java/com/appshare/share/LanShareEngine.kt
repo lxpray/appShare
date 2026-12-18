@@ -42,6 +42,7 @@ import com.appshare.util.Notifier
 import com.appshare.util.queryDisplayName
 import com.appshare.util.sanitizeFileName
 import com.appshare.util.guessMime
+import com.appshare.web.WebInbox
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -697,6 +698,8 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     private fun route(req: HttpRequest): HttpResponse {
         return try {
             when {
+                req.method == "GET" && (req.path == "/" || req.path == "/index.html") -> handleWebIndex()
+                req.method == "POST" && req.path == "/api/upload" -> handleUpload(req)
                 req.method == "GET" && req.path == "/api/ping" ->
                     HttpResponse(body = pingJson().toString().toByteArray(Charsets.UTF_8))
                 req.method == "GET" && req.path == "/api/shared" ->
@@ -711,6 +714,76 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             }
         } catch (_: Exception) {
             HttpResponse(code = 500, body = "{\"error\":\"internal\"}".toByteArray())
+        }
+    }
+
+    // ---------------- 网页收件箱（电脑浏览器访问） ----------------
+
+    private fun handleWebIndex(): HttpResponse = HttpResponse(
+        contentType = "text/html; charset=utf-8",
+        body = WebInbox.html(selfName).toByteArray(Charsets.UTF_8)
+    )
+
+    private fun handleUpload(req: HttpRequest): HttpResponse {
+        fun errorResp(code: Int, msg: String): HttpResponse = HttpResponse(
+            code = code,
+            contentType = "application/json; charset=utf-8",
+            body = JSONObject().put("ok", false).put("error", msg).toString().toByteArray(Charsets.UTF_8)
+        )
+        val name = sanitizeFileName(queryParam(req.query, "name") ?: "upload.bin")
+        val length = req.bodyLength
+        if (length <= 0) return errorResp(400, "文件为空")
+        try {
+            val stat = android.os.StatFs(receivedDir.absolutePath)
+            if (stat.availableBytes < length + 32L * 1024 * 1024) return errorResp(507, "手机存储空间不足")
+        } catch (_: Exception) {
+        }
+        val dest = uniqueFile(receivedDir, name)
+        return try {
+            dest.outputStream().use { out ->
+                val input = req.bodyStream
+                if (input != null) {
+                    val buf = ByteArray(64 * 1024)
+                    var remain = length
+                    while (remain > 0) {
+                        val n = input.read(buf, 0, minOf(buf.size.toLong(), remain).toInt())
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        remain -= n
+                    }
+                    if (remain > 0) throw java.io.IOException("上传中断")
+                } else {
+                    out.write(req.body)
+                }
+            }
+            val size = dest.length()
+            if (size < length) throw java.io.IOException("上传不完整")
+            saveToDownloads(dest, dest.name)
+            addTransfer(
+                TransferItem(
+                    id = UUID.randomUUID().toString(),
+                    name = dest.name,
+                    kind = "file",
+                    peerName = "网页上传",
+                    totalBytes = size,
+                    bytes = size,
+                    status = TransferStatus.SAVED,
+                    message = "已保存到 下载/appShare",
+                    localPath = dest.absolutePath
+                )
+            )
+            _events.tryEmit("已接收网页上传：${dest.name}")
+            HttpResponse(
+                contentType = "application/json; charset=utf-8",
+                body = JSONObject().put("ok", true).put("name", dest.name).put("size", size)
+                    .toString().toByteArray(Charsets.UTF_8)
+            )
+        } catch (e: Exception) {
+            try {
+                dest.delete()
+            } catch (_: Exception) {
+            }
+            errorResp(500, e.message ?: "上传失败")
         }
     }
 

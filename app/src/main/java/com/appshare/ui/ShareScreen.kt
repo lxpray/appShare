@@ -521,6 +521,13 @@ private fun ServiceCard(port: Int, peerCount: Int, ips: List<String>, onShowQr: 
                 color = Color.White.copy(alpha = 0.9f),
                 fontSize = 12.sp
             )
+            if (port > 0 && ips.firstOrNull() != null) {
+                Text(
+                    "电脑浏览器打开 http://${ips.first()}:$port 可互传文件",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 11.sp
+                )
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 "已发现 $peerCount 台附近设备 · 支持任意文件互传",
