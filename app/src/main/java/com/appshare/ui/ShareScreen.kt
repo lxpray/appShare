@@ -1,5 +1,11 @@
 package com.appshare.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,16 +34,20 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,10 +62,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import com.appshare.model.FileTransferState
 import com.appshare.model.Peer
 import com.appshare.model.SessionFile
@@ -64,6 +78,7 @@ import com.appshare.model.SharedFile
 import com.appshare.model.TransferDir
 import com.appshare.model.TransferSession
 import com.appshare.util.DeviceCaps
+import com.appshare.util.QrCodec
 import com.appshare.util.formatSize
 import kotlinx.coroutines.delay
 
@@ -74,16 +89,36 @@ fun ShareScreen(
     peers: List<Peer>,
     serverPort: Int,
     ips: List<String>,
+    deviceId: String,
+    deviceName: String,
     onAddFiles: () -> Unit,
     onRemoveShared: (SharedFile) -> Unit,
     onShareFile: (SharedFile) -> Unit,
     onSendFilesToPeer: (Peer) -> Unit,
     onAddManualPeer: () -> Unit,
     onRefreshNearby: () -> Unit,
+    onAddPeerFromQr: (String) -> Unit,
     onCancelSessionFile: (String, String) -> Unit,
     onCancelSessionAll: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     var nearbyRefreshing by remember { mutableStateOf(false) }
+    var showMyQr by remember { mutableStateOf(false) }
+    var showScanner by remember { mutableStateOf(false) }
+    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            showScanner = true
+        } else {
+            Toast.makeText(context, "需要相机权限才能扫码", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val openScanner = {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            showScanner = true
+        } else {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
     LaunchedEffect(nearbyRefreshing) {
         if (nearbyRefreshing) {
             delay(1200)
@@ -98,7 +133,15 @@ fun ShareScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item { ServiceCard(serverPort, peers.size, ips) }
+        item {
+            ServiceCard(
+                port = serverPort,
+                peerCount = peers.size,
+                ips = ips,
+                onShowQr = { showMyQr = true },
+                onScan = { openScanner() }
+            )
+        }
         if (activeSessions.isNotEmpty()) {
             item { SectionHeader("传输中", count = activeSessions.size) }
             items(activeSessions, key = { it.id }) { s ->
@@ -170,6 +213,108 @@ fun ShareScreen(
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
+    }
+
+    if (showMyQr) {
+        MyQrDialog(
+            host = ips.firstOrNull(),
+            port = serverPort,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            onDismiss = { showMyQr = false }
+        )
+    }
+    if (showScanner) {
+        QrScannerDialog(
+            onDismiss = { showScanner = false },
+            onDecoded = { raw ->
+                val peer = QrCodec.parse(raw)
+                if (peer == null) {
+                    Toast.makeText(context, "不是 appShare 连接二维码", Toast.LENGTH_SHORT).show()
+                    false
+                } else {
+                    showScanner = false
+                    onAddPeerFromQr(raw)
+                    true
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MyQrDialog(
+    host: String?,
+    port: Int,
+    deviceId: String,
+    deviceName: String,
+    onDismiss: () -> Unit
+) {
+    val qr = remember(host, port, deviceId, deviceName) {
+        if (host == null || port <= 0) null else QrCodec.encode(QrCodec.connectUri(host, port, deviceId, deviceName), 720)
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(
+                Modifier.fillMaxWidth().padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("我的连接二维码", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "$deviceName · 局域网互传",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(16.dp))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White)
+                        .padding(10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (qr != null) {
+                        Image(
+                            bitmap = qr,
+                            contentDescription = "连接二维码",
+                            modifier = Modifier.size(232.dp)
+                        )
+                    } else {
+                        Text(
+                            "未连接 Wi-Fi，无法生成二维码",
+                            color = Color.Black,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 40.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    if (host != null && port > 0) "本机地址  $host:$port" else "请先连接 Wi-Fi 或热点",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "让对方打开 appShare →「共享」→「扫码连接」\n扫描此二维码即可直接添加本机",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("关闭")
+                }
+            }
+        }
     }
 }
 
@@ -320,7 +465,7 @@ private fun SessionFileRow(f: SessionFile, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun ServiceCard(port: Int, peerCount: Int, ips: List<String>) {
+private fun ServiceCard(port: Int, peerCount: Int, ips: List<String>, onShowQr: () -> Unit, onScan: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -363,6 +508,43 @@ private fun ServiceCard(port: Int, peerCount: Int, ips: List<String>) {
                 color = Color.White.copy(alpha = 0.78f),
                 fontSize = 12.sp
             )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.2f))
+                        .clickable { onShowQr() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.QrCode2,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("我的二维码", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.2f))
+                        .clickable { onScan() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.QrCodeScanner,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("扫码连接", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
 }

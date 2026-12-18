@@ -262,6 +262,8 @@ fun AppRoot() {
                         peers = peers,
                         serverPort = serverPort,
                         ips = ips,
+                        deviceId = engine.selfId,
+                        deviceName = deviceName,
                         onAddFiles = { addSharedPicker.launch(arrayOf("*/*")) },
                         onRemoveShared = { engine.removeShared(it.token) },
                         onShareFile = {
@@ -273,6 +275,7 @@ fun AppRoot() {
                         },
                         onAddManualPeer = { addPeerDialog = true },
                         onRefreshNearby = { engine.refreshPeers() },
+                        onAddPeerFromQr = { raw -> engine.addPeerFromQr(raw) },
                         onCancelSessionFile = { sid, token -> engine.cancelSessionFile(sid, token) },
                         onCancelSessionAll = { sid -> engine.cancelSessionAll(sid) }
                     )

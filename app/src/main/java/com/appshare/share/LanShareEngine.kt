@@ -627,6 +627,16 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         }
     }
 
+    /** 扫描对方「我的二维码」后添加设备：解析 host:port 并 ping 校验 */
+    fun addPeerFromQr(raw: String) {
+        val peer = com.appshare.util.QrCodec.parse(raw)
+        if (peer == null) {
+            _events.tryEmit("不是 appShare 连接二维码")
+            return
+        }
+        addManualPeer(peer.host, peer.port)
+    }
+
     // ---------------- HTTP 服务路由 ----------------
 
     private fun route(req: HttpRequest): HttpResponse {
