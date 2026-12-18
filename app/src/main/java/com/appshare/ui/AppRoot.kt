@@ -111,6 +111,7 @@ fun AppRoot() {
     val trustedDevices by engine.trustedDevices.collectAsState()
     val autoDeleteInstall by engine.autoDeleteAfterInstall.collectAsState()
     val p2pState by engine.p2pState.collectAsState()
+    val boxes by engine.boxes.collectAsState()
     val ips = remember { NetUtils.netInfo().ips }
     val serverPort = engine.serverPort
 
@@ -280,6 +281,9 @@ fun AppRoot() {
                         deviceName = deviceName,
                         onAddFiles = { addSharedPicker.launch(arrayOf("*/*")) },
                         onSendText = { showTextDialog = true },
+                        boxes = boxes,
+                        onCreateBox = { uris, ttlMs, singleUse -> engine.createBoxFromUris(uris, ttlMs, singleUse) },
+                        onRemoveBox = { boxId -> engine.removeBox(boxId) },
                         onRemoveShared = { engine.removeShared(it.token) },
                         onShareFile = {
                             peerPicker = PeerPickerRequest(kind = "file", files = listOf(it), title = "共享文件")

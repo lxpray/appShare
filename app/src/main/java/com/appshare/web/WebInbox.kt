@@ -59,6 +59,14 @@ button.primary{background:#4f46e5;color:#fff}
 </header>
 <main>
   <section class="card">
+    <h2>取件码取件</h2>
+    <div style="display:flex;gap:8px">
+      <input id="pickupCode" inputmode="numeric" maxlength="6" placeholder="输入 6 位取件码" style="flex:1;min-width:0;border:1px solid #e5e7eb;border-radius:10px;padding:9px 12px;font-size:14px;outline:none">
+      <button class="primary" id="pickupBtn" type="button">取件</button>
+    </div>
+    <div id="pickupMsg" class="size" style="margin-top:8px">手机「共享 → 分享箱」创建取件码后，可在此输入取件码打开取件箱下载文件</div>
+  </section>
+  <section class="card">
     <h2>上传到手机</h2>
     <div id="drop" class="drop">点击选择文件，或将文件拖到此处
       <small>支持多选，保存到手机「下载/appShare」，并在 appShare 文件页显示记录</small>
@@ -156,6 +164,15 @@ button.primary{background:#4f46e5;color:#fff}
   }
   document.getElementById('refresh').onclick=loadList;
   loadList();
+  var pickupInput=document.getElementById('pickupCode');
+  var pickupMsg=document.getElementById('pickupMsg');
+  function goPickup(){
+    var c=(pickupInput.value||'').trim();
+    if(!/^\d{6}$/.test(c)){pickupMsg.textContent='请输入 6 位数字取件码';pickupMsg.className='size err';return;}
+    location.href='/box?code='+encodeURIComponent(c);
+  }
+  document.getElementById('pickupBtn').onclick=goPickup;
+  pickupInput.addEventListener('keydown',function(e){if(e.key==='Enter')goPickup();});
 })();
 </script>
 </body>

@@ -168,6 +168,27 @@ data class SharedFile(
     val path: String
 )
 
+/** 分享箱内的文件（token 用于 /api/box/file 取件） */
+data class ShareBoxFile(
+    val token: String,
+    val name: String,
+    val size: Long,
+    val downloaded: Boolean = false
+)
+
+/** 独立分享箱：生成 6 位取件码，浏览器输入取件码即可下载 */
+data class ShareBox(
+    val id: String,
+    val code: String,
+    val title: String,
+    val createdAt: Long,
+    /** 失效时间戳；0 表示永久有效直到手动停止 */
+    val expiresAt: Long,
+    /** 一次性取件：每个文件仅能下载一次，全部取完后分享箱自动失效 */
+    val singleUse: Boolean,
+    val files: List<ShareBoxFile>
+)
+
 object Protocol {
     fun optStr(o: JSONObject, key: String): String? =
         if (o.has(key) && !o.isNull(key)) o.getString(key) else null

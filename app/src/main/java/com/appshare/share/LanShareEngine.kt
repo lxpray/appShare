@@ -25,6 +25,8 @@ import com.appshare.model.PinPrompt
 import com.appshare.model.Protocol
 import com.appshare.model.SessionFile
 import com.appshare.model.SessionStatus
+import com.appshare.model.ShareBox
+import com.appshare.model.ShareBoxFile
 import com.appshare.model.ShareItem
 import com.appshare.model.SharePayload
 import com.appshare.model.SharedFile
@@ -140,6 +142,11 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     private val registry = ConcurrentHashMap<String, FileEntry>()
 
     private val sharedDir = File(context.filesDir, "shared").apply { mkdirs() }
+    private val boxDir = File(context.filesDir, "boxes").apply { mkdirs() }
+    private val boxesFile = File(context.filesDir, "boxes.json")
+    private val boxLock = Any()
+    private val _boxes = MutableStateFlow<List<ShareBox>>(emptyList())
+    val boxes: StateFlow<List<ShareBox>> = _boxes
     private val receivedDir = File(context.cacheDir, "received").apply { mkdirs() }
     private val outgoingDir = File(context.cacheDir, "outgoing").apply { mkdirs() }
     private val exportDir: File by lazy {
@@ -414,11 +421,18 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         acquireMulticastLock()
         cleanupOldFiles()
         registerExistingShared()
+        loadBoxes()
         val srv = HttpFileServer { req -> route(req) }
         serverPort = srv.start(DEFAULT_HTTP_PORT)
         server = srv
         discovery.start()
         wifiDirect.register()
+        scope.launch {
+            while (true) {
+                delay(15_000)
+                pruneBoxes()
+            }
+        }
         scope.launch {
             _sessions.collect { list ->
                 val active = list.any { it.status == SessionStatus.WAITING || it.status == SessionStatus.TRANSFERRING }
@@ -603,6 +617,291 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             .filter { it.persistent && it.file.exists() }
             .map { SharedFile(it.token, it.name, it.size, it.file.absolutePath) }
             .sortedBy { it.name.lowercase() }
+    }
+
+    // ---------------- 独立分享箱与取件码 ----------------
+
+    /** 用选中的文件创建分享箱；ttlMs 为有效期（0 表示永久），singleUse 为一次性取件 */
+    fun createBoxFromUris(uris: List<Uri>, ttlMs: Long, singleUse: Boolean) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            val id = UUID.randomUUID().toString().substring(0, 8)
+            val dir = File(boxDir, id).apply { mkdirs() }
+            val files = ArrayList<ShareBoxFile>()
+            for (uri in uris) {
+                try {
+                    val rawName = queryDisplayName(context, uri) ?: "file_${System.currentTimeMillis()}"
+                    val dest = uniqueFile(dir, sanitizeFileName(rawName))
+                    var ok = false
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                        ok = true
+                    }
+                    if (ok && dest.length() > 0) {
+                        val token = UUID.randomUUID().toString()
+                        registry[token] = FileEntry(
+                            token, dest, dest.name, dest.length(), "file", null, null, null, persistent = false
+                        )
+                        files.add(ShareBoxFile(token, dest.name, dest.length()))
+                    } else {
+                        dest.delete()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            if (files.isEmpty()) {
+                try {
+                    dir.deleteRecursively()
+                } catch (_: Exception) {
+                }
+                _events.tryEmit("没有可放入分享箱的文件")
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val title = if (files.size == 1) files[0].name else "${files.size} 个文件"
+            var created: ShareBox? = null
+            synchronized(boxLock) {
+                removeExpiredLocked(now)
+                var code: String
+                val used = _boxes.value.map { it.code }.toSet()
+                do {
+                    code = (100000..999999).random().toString()
+                } while (code in used)
+                val box = ShareBox(
+                    id = id,
+                    code = code,
+                    title = title,
+                    createdAt = now,
+                    expiresAt = if (ttlMs > 0) now + ttlMs else 0L,
+                    singleUse = singleUse,
+                    files = files
+                )
+                created = box
+                _boxes.value = listOf(box) + _boxes.value
+                saveBoxesLocked()
+            }
+            _events.tryEmit("分享箱已创建，取件码 ${created!!.code.chunked(3).joinToString(" ")}")
+        }
+    }
+
+    /** 停止分享（手动失效），删除分享箱内文件 */
+    fun removeBox(boxId: String) {
+        val removed = synchronized(boxLock) {
+            removeBoxLocked(boxId)
+        }
+        if (removed) _events.tryEmit("已停止分享箱，取件码已失效")
+    }
+
+    private fun removeBoxLocked(boxId: String): Boolean {
+        val box = _boxes.value.firstOrNull { it.id == boxId } ?: return false
+        _boxes.value = _boxes.value.filterNot { it.id == boxId }
+        box.files.forEach { registry.remove(it.token) }
+        try {
+            File(boxDir, box.id).deleteRecursively()
+        } catch (_: Exception) {
+        }
+        saveBoxesLocked()
+        return true
+    }
+
+    private fun removeExpiredLocked(now: Long): Boolean {
+        val expired = _boxes.value.filter { it.expiresAt > 0 && now >= it.expiresAt }
+        if (expired.isEmpty()) return false
+        _boxes.value = _boxes.value.filterNot { b -> expired.any { it.id == b.id } }
+        expired.forEach { b ->
+            b.files.forEach { registry.remove(it.token) }
+            try {
+                File(boxDir, b.id).deleteRecursively()
+            } catch (_: Exception) {
+            }
+        }
+        saveBoxesLocked()
+        return true
+    }
+
+    private fun pruneBoxes() {
+        val changed = synchronized(boxLock) {
+            removeExpiredLocked(System.currentTimeMillis())
+        }
+        if (changed) _events.tryEmit("分享箱已过期并自动清理")
+    }
+
+    private fun saveBoxesLocked() {
+        try {
+            val arr = JSONArray()
+            _boxes.value.forEach { b ->
+                arr.put(JSONObject().apply {
+                    put("id", b.id)
+                    put("code", b.code)
+                    put("title", b.title)
+                    put("createdAt", b.createdAt)
+                    put("expiresAt", b.expiresAt)
+                    put("singleUse", b.singleUse)
+                    put("files", JSONArray().apply {
+                        b.files.forEach { f ->
+                            put(JSONObject().apply {
+                                put("name", f.name)
+                                put("size", f.size)
+                                put("downloaded", f.downloaded)
+                            })
+                        }
+                    })
+                })
+            }
+            boxesFile.writeText(arr.toString(), Charsets.UTF_8)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadBoxes() {
+        try {
+            if (!boxesFile.exists()) return
+            val arr = JSONArray(boxesFile.readText(Charsets.UTF_8))
+            val now = System.currentTimeMillis()
+            val loaded = ArrayList<ShareBox>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val dir = File(boxDir, id)
+                val expiresAt = o.optLong("expiresAt", 0L)
+                if (expiresAt > 0 && now >= expiresAt) {
+                    try {
+                        dir.deleteRecursively()
+                    } catch (_: Exception) {
+                    }
+                    continue
+                }
+                val filesArr = o.optJSONArray("files") ?: JSONArray()
+                val files = ArrayList<ShareBoxFile>()
+                for (j in 0 until filesArr.length()) {
+                    val fo = filesArr.optJSONObject(j) ?: continue
+                    val name = fo.optString("name").takeIf { it.isNotBlank() } ?: continue
+                    val f = File(dir, name)
+                    if (!f.exists()) continue
+                    val token = UUID.randomUUID().toString()
+                    registry[token] = FileEntry(
+                        token, f, name, f.length(), "file", null, null, null, persistent = false
+                    )
+                    files.add(ShareBoxFile(token, name, f.length(), fo.optBoolean("downloaded", false)))
+                }
+                if (files.isEmpty()) {
+                    try {
+                        dir.deleteRecursively()
+                    } catch (_: Exception) {
+                    }
+                    continue
+                }
+                val code = o.optString("code").takeIf { it.length == 6 } ?: continue
+                loaded.add(
+                    ShareBox(
+                        id = id,
+                        code = code,
+                        title = o.optString("title", "分享箱"),
+                        createdAt = o.optLong("createdAt", now),
+                        expiresAt = expiresAt,
+                        singleUse = o.optBoolean("singleUse", false),
+                        files = files
+                    )
+                )
+            }
+            synchronized(boxLock) {
+                _boxes.value = loaded.sortedByDescending { it.createdAt }
+                saveBoxesLocked()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun boxJson(o: JSONObject): HttpResponse = HttpResponse(
+        contentType = "application/json; charset=utf-8",
+        body = o.toString().toByteArray(Charsets.UTF_8)
+    )
+
+    private fun boxError(code: Int, msg: String): HttpResponse = HttpResponse(
+        code = code,
+        contentType = "text/plain; charset=utf-8",
+        body = msg.toByteArray(Charsets.UTF_8)
+    )
+
+    /** 浏览器输入取件码后打开分享箱：返回分享箱信息与文件列表 */
+    private fun handleBoxOpen(req: HttpRequest): HttpResponse {
+        val json = try {
+            JSONObject(String(req.body, Charsets.UTF_8))
+        } catch (_: Exception) {
+            null
+        }
+        val code = json?.optString("code").orEmpty().trim()
+        val box = _boxes.value.firstOrNull { it.code == code }
+            ?: return boxJson(
+                JSONObject().put("ok", false).put("error", "invalid")
+                    .put("message", "取件码不正确，或分享箱已停止分享")
+            )
+        if (box.expiresAt > 0 && System.currentTimeMillis() >= box.expiresAt) {
+            synchronized(boxLock) {
+                removeExpiredLocked(System.currentTimeMillis())
+            }
+            return boxJson(
+                JSONObject().put("ok", false).put("error", "expired").put("message", "分享箱已过期")
+            )
+        }
+        val now = System.currentTimeMillis()
+        val arr = JSONArray()
+        box.files.forEach { f ->
+            if (registry[f.token]?.file?.exists() != true) return@forEach
+            arr.put(JSONObject().apply {
+                put("token", f.token)
+                put("name", f.name)
+                put("size", f.size)
+                put("downloaded", f.downloaded)
+            })
+        }
+        return boxJson(JSONObject().apply {
+            put("ok", true)
+            put("device", selfName)
+            put("title", box.title)
+            put("code", box.code)
+            put("expiresAt", box.expiresAt)
+            put("remainingMs", if (box.expiresAt > 0) (box.expiresAt - now).coerceAtLeast(0) else -1L)
+            put("singleUse", box.singleUse)
+            put("files", arr)
+        })
+    }
+
+    /** 分享箱文件下载：必须校验取件码；一次性取件模式下记录已取文件并在全部取完后失效 */
+    private fun handleBoxFile(token: String, query: String, rangeHeader: String?): HttpResponse {
+        val code = queryParam(query, "code").orEmpty()
+        val box = _boxes.value.firstOrNull { it.code == code }
+            ?: return boxError(404, "取件码不正确，或分享箱已停止分享")
+        if (box.expiresAt > 0 && System.currentTimeMillis() >= box.expiresAt) {
+            synchronized(boxLock) {
+                removeExpiredLocked(System.currentTimeMillis())
+            }
+            return boxError(410, "分享箱已过期")
+        }
+        val bf = box.files.firstOrNull { it.token == token }
+            ?: return boxError(404, "文件不存在")
+        if (box.singleUse && bf.downloaded) return boxError(410, "该文件已被取走")
+        return handleFile(token, query, rangeHeader) {
+            onBoxFileDownloaded(box.id, token)
+        }
+    }
+
+    private fun onBoxFileDownloaded(boxId: String, token: String) {
+        var finishedCode: String? = null
+        synchronized(boxLock) {
+            val box = _boxes.value.firstOrNull { it.id == boxId } ?: return
+            val updatedFiles = box.files.map { f -> if (f.token == token) f.copy(downloaded = true) else f }
+            if (box.singleUse && updatedFiles.all { it.downloaded }) {
+                removeBoxLocked(boxId)
+                finishedCode = box.code
+            } else {
+                _boxes.value = _boxes.value.map { if (it.id == boxId) box.copy(files = updatedFiles) else it }
+                saveBoxesLocked()
+            }
+        }
+        finishedCode?.let {
+            _events.tryEmit("分享箱 ${it.chunked(3).joinToString(" ")} 已全部取件，取件码已失效")
+        }
     }
 
     private fun uniqueFile(dir: File, name: String): File {
@@ -1012,7 +1311,11 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         return try {
             when {
                 req.method == "GET" && (req.path == "/" || req.path == "/index.html") -> handleWebIndex()
+                req.method == "GET" && (req.path == "/box" || req.path == "/box/") -> handleBoxPage()
                 req.method == "POST" && req.path == "/api/upload" -> handleUpload(req)
+                req.method == "POST" && req.path == "/api/box/open" -> handleBoxOpen(req)
+                req.method == "GET" && req.path.startsWith("/api/box/file/") ->
+                    handleBoxFile(req.path.removePrefix("/api/box/file/"), req.query, req.headers["range"])
                 req.method == "GET" && req.path == "/api/ping" ->
                     HttpResponse(body = pingJson().toString().toByteArray(Charsets.UTF_8))
                 req.method == "GET" && req.path == "/api/shared" ->
@@ -1036,6 +1339,11 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     private fun handleWebIndex(): HttpResponse = HttpResponse(
         contentType = "text/html; charset=utf-8",
         body = WebInbox.html(selfName).toByteArray(Charsets.UTF_8)
+    )
+
+    private fun handleBoxPage(): HttpResponse = HttpResponse(
+        contentType = "text/html; charset=utf-8",
+        body = com.appshare.web.BoxWeb.html(selfName).toByteArray(Charsets.UTF_8)
     )
 
     private fun handleUpload(req: HttpRequest): HttpResponse {
@@ -1139,7 +1447,8 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
 
     private fun sharedJson(): JSONArray {
         val arr = JSONArray()
-        registry.values.forEach { e ->
+        // 仅暴露用户在「共享文件」中添加的文件，不暴露分享箱/临时共享条目
+        registry.values.filter { it.persistent }.forEach { e ->
             arr.put(JSONObject().apply {
                 put("token", e.token)
                 put("name", e.name)
@@ -1192,7 +1501,12 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         return start to end
     }
 
-    private fun handleFile(token: String, query: String, rangeHeader: String?): HttpResponse {
+    private fun handleFile(
+        token: String,
+        query: String,
+        rangeHeader: String?,
+        onComplete: (() -> Unit)? = null
+    ): HttpResponse {
         val entry = registry[token]
             ?: return HttpResponse(code = 404, body = "{\"error\":\"not found\"}".toByteArray())
         if (!entry.file.exists()) {
@@ -1228,7 +1542,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         val respLength = if (length == 0L) 0L else end - start + 1
         val ascii = entry.name.filter { it.code in 32..126 && it != '"' }.ifEmpty { "download" }
         val plainStart = if (encKey != null) (start / TransferCrypto.CIPHER_CHUNK) * TransferCrypto.CHUNK else start
-        val stream: ((OutputStream) -> Unit)? = if (sid == null && !partial) null else { out ->
+        val stream: ((OutputStream) -> Unit)? = if (sid == null && !partial && onComplete == null) null else { out ->
             if (sid == null || runtime?.isCancelled(token) != true) {
                 if (sid != null) {
                     updateSessionFile(sid, token) { f ->
@@ -1324,6 +1638,12 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                                 markSessionFile(sid, token, FileTransferState.FAILED)
                                 settleSession(sid)
                             }
+                        }
+                    }
+                    if (onComplete != null && !cancelled && plainLen > 0 && done >= plainLen) {
+                        try {
+                            onComplete()
+                        } catch (_: Exception) {
                         }
                     }
                 }

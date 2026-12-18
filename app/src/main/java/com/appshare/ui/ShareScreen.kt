@@ -1,6 +1,9 @@
 package com.appshare.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -81,6 +85,7 @@ import com.appshare.model.FileTransferState
 import com.appshare.model.Peer
 import com.appshare.model.SessionFile
 import com.appshare.model.SessionStatus
+import com.appshare.model.ShareBox
 import com.appshare.model.SharedFile
 import com.appshare.model.TransferDir
 import com.appshare.model.TransferSession
@@ -91,6 +96,7 @@ import com.appshare.util.QrCodec
 import com.appshare.util.formatEta
 import com.appshare.util.formatSize
 import com.appshare.util.formatSpeed
+import com.appshare.util.queryDisplayName
 import kotlinx.coroutines.delay
 
 @Composable
@@ -104,6 +110,9 @@ fun ShareScreen(
     deviceName: String,
     onAddFiles: () -> Unit,
     onSendText: () -> Unit,
+    boxes: List<ShareBox>,
+    onCreateBox: (List<Uri>, Long, Boolean) -> Unit,
+    onRemoveBox: (String) -> Unit,
     onRemoveShared: (SharedFile) -> Unit,
     onShareFile: (SharedFile) -> Unit,
     onSendFilesToPeer: (Peer) -> Unit,
@@ -196,6 +205,31 @@ fun ShareScreen(
         } catch (_: Exception) {
         }
     }
+    // ---- 分享箱 ----
+    var pendingBoxUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var qrBox by remember { mutableStateOf<ShareBox?>(null) }
+    var boxTick by remember { mutableStateOf(System.currentTimeMillis()) }
+    val boxPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) pendingBoxUris = uris
+    }
+    val hostIp = ips.firstOrNull()
+    fun boxUrl(box: ShareBox): String? =
+        hostIp?.takeIf { it.isNotBlank() && serverPort > 0 }?.let { "http://$it:$serverPort/box?code=${box.code}" }
+    val copyText: (String, String) -> Unit = { label, text ->
+        try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+            Toast.makeText(context, "已复制$label", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(context, "复制失败", Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000)
+            boxTick = System.currentTimeMillis()
+        }
+    }
     LaunchedEffect(nearbyRefreshing) {
         if (nearbyRefreshing) {
             delay(1200)
@@ -260,6 +294,38 @@ fun ShareScreen(
             }
         }
         item {
+            SectionHeader("分享箱", action = {
+                TextButton(onClick = { boxPicker.launch(arrayOf("*/*")) }) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("新建分享箱", fontSize = 13.sp)
+                }
+            })
+        }
+        if (boxes.isEmpty()) {
+            item {
+                EmptyCard(
+                    Icons.Rounded.Inbox,
+                    "还没有分享箱",
+                    "把文件放进分享箱并生成 6 位取件码\n电脑或手机浏览器打开本机地址输入取件码即可下载"
+                )
+            }
+        } else {
+            items(boxes, key = { it.id }) { b ->
+                ShareBoxCard(
+                    box = b,
+                    now = boxTick,
+                    onCopy = { copyText("取件码", b.code.chunked(3).joinToString(" ")) },
+                    onCopyLink = {
+                        val url = boxUrl(b)
+                        if (url != null) copyText("取件链接", url)
+                        else Toast.makeText(context, "未连接 Wi-Fi，无法生成取件链接", Toast.LENGTH_SHORT).show()
+                    },
+                    onShowQr = { qrBox = b },
+                    onRemove = { onRemoveBox(b.id) }
+                )
+            }
+        }
+        item {
             SectionHeader("附近设备", action = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
@@ -315,6 +381,26 @@ fun ShareScreen(
             devices = trustedDevices,
             onRemove = { onRemoveTrusted(it.id) },
             onDismiss = { showTrusted = false }
+        )
+    }
+    if (pendingBoxUris.isNotEmpty()) {
+        val names = remember(pendingBoxUris) {
+            pendingBoxUris.map { uri -> queryDisplayName(context, uri) ?: "文件" }
+        }
+        CreateBoxDialog(
+            fileNames = names,
+            onDismiss = { pendingBoxUris = emptyList() },
+            onCreate = { ttlMs, singleUse ->
+                onCreateBox(pendingBoxUris, ttlMs, singleUse)
+                pendingBoxUris = emptyList()
+            }
+        )
+    }
+    qrBox?.let { b ->
+        BoxQrDialog(
+            box = b,
+            url = boxUrl(b),
+            onDismiss = { qrBox = null }
         )
     }
     if (showP2p) {
