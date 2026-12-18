@@ -1,5 +1,9 @@
 package com.appshare.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,14 +22,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -44,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +66,7 @@ import com.appshare.util.formatSize
 import com.appshare.util.formatSpeed
 import com.appshare.util.formatTime
 import com.appshare.util.isInstallableFile
+import com.appshare.util.textPreview
 
 @Composable
 fun FilesScreen(
@@ -71,7 +80,7 @@ fun FilesScreen(
 ) {
     var categoryName by rememberSaveable { mutableStateOf(FileCategory.ALL.name) }
     val category = FileCategory.entries.firstOrNull { it.name == categoryName } ?: FileCategory.ALL
-    val filtered = transfers.filter { category == FileCategory.ALL || fileCategory(it.name) == category }
+    val filtered = transfers.filter { category == FileCategory.ALL || fileCategory(it.name, it.kind) == category }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -90,7 +99,7 @@ fun FilesScreen(
             ) {
                 FileCategory.entries.forEach { c ->
                     val count = if (c == FileCategory.ALL) transfers.size
-                    else transfers.count { fileCategory(it.name) == c }
+                    else transfers.count { fileCategory(it.name, it.kind) == c }
                     FilterChip(
                         selected = category == c,
                         onClick = { categoryName = c.name },
@@ -256,8 +265,10 @@ private fun TransferCard(
     onRetryInstall: (TransferItem) -> Unit,
     onCancelTransfer: (TransferItem) -> Unit
 ) {
-    val installable = isInstallableFile(t.name)
-    val isApp = t.kind == "app" || installable
+    val context = LocalContext.current
+    val isText = t.kind == "text"
+    val installable = !isText && isInstallableFile(t.name)
+    val isApp = !isText && (t.kind == "app" || installable)
     val hasFile = !t.localPath.isNullOrBlank()
     val canShowInstall = installable && hasFile &&
         (t.status == TransferStatus.SAVED || t.status == TransferStatus.INSTALLED || t.status == TransferStatus.FAILED)
@@ -277,26 +288,38 @@ private fun TransferCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    if (isApp) Icons.Rounded.Android else Icons.Rounded.Description,
+                    when {
+                        isText -> Icons.Rounded.Notes
+                        isApp -> Icons.Rounded.Android
+                        else -> Icons.Rounded.Description
+                    },
                     contentDescription = null,
-                    tint = if (isApp) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = when {
+                        isText -> MaterialTheme.colorScheme.primary
+                        isApp -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier.size(22.dp)
                 )
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    t.label ?: t.name,
+                    if (isText) textPreview(t.text.orEmpty().ifEmpty { t.name }, 40) else (t.label ?: t.name),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = if (isText) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     buildString {
                         append("来自 ${t.peerName} · ${formatTime(t.time)}")
-                        if (isApp && !t.versionName.isNullOrBlank()) append(" · v${t.versionName}")
-                        if (t.label != null && t.name != t.label) append(" · ${t.name}")
+                        if (isText) {
+                            append(" · 文本 ${t.text.orEmpty().length} 字")
+                        } else {
+                            if (isApp && !t.versionName.isNullOrBlank()) append(" · v${t.versionName}")
+                            if (t.label != null && t.name != t.label) append(" · ${t.name}")
+                        }
                     },
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -304,7 +327,25 @@ private fun TransferCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (t.status == TransferStatus.DOWNLOADING) {
+            if (isText) {
+                if (t.status == TransferStatus.SAVED) {
+                    TextButton(
+                        onClick = {
+                            val content = t.text.orEmpty()
+                            if (content.isNotEmpty()) {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("appShare", content))
+                                Toast.makeText(context, "已复制文本", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("复制", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else if (t.status == TransferStatus.DOWNLOADING) {
                 TextButton(
                     onClick = { onCancelTransfer(t) },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
@@ -329,7 +370,40 @@ private fun TransferCard(
             }
         }
         Spacer(Modifier.height(10.dp))
-        when (t.status) {
+        if (isText) {
+            val content = t.text.orEmpty()
+            if (content.isNotEmpty()) {
+                SelectionContainer {
+                    Text(
+                        content,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .padding(12.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    if (t.status == TransferStatus.FAILED) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = if (t.status == TransferStatus.FAILED) MaterialTheme.colorScheme.error else SuccessGreen,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    t.message ?: "已收到文本",
+                    fontSize = 12.sp,
+                    color = if (t.status == TransferStatus.FAILED) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else when (t.status) {
             TransferStatus.DOWNLOADING -> {
                 val progress = if (t.totalBytes > 0) (t.bytes.toFloat() / t.totalBytes).coerceIn(0f, 1f) else 0f
                 LinearProgressIndicator(

@@ -41,6 +41,7 @@ import com.appshare.util.DeviceCaps
 import com.appshare.util.Notifier
 import com.appshare.util.queryDisplayName
 import com.appshare.util.sanitizeFileName
+import com.appshare.util.textPreview
 import com.appshare.util.guessMime
 import com.appshare.web.WebInbox
 import kotlinx.coroutines.CompletableDeferred
@@ -433,17 +434,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             }
             val t = req.text
             if (!t.isNullOrBlank()) {
-                try {
-                    val f = uniqueFile(sharedDir, "文本_${System.currentTimeMillis()}.txt")
-                    f.writeText(t, Charsets.UTF_8)
-                    if (f.length() > 0) {
-                        val token = UUID.randomUUID().toString()
-                        registry[token] = FileEntry(token, f, f.name, f.length(), "file", null, null, null, persistent = true)
-                        refreshShared()
-                        items.add(ShareItem(token, f.name, f.length(), "file"))
-                    }
-                } catch (_: Exception) {
-                }
+                items.add(newTextItem(t))
             }
             if (items.isEmpty()) {
                 _events.tryEmit("没有可分享的内容")
@@ -452,6 +443,35 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             val title = if (items.size == 1) items[0].name else "${items.size} 个文件"
             shareItems(items, title, peerIds)
         }
+    }
+
+    // ---------------- 文本快速发送 ----------------
+
+    private fun newTextItem(text: String): ShareItem {
+        val t = text.trim()
+        return ShareItem(
+            token = UUID.randomUUID().toString(),
+            name = textPreview(t, 40),
+            size = t.toByteArray(Charsets.UTF_8).size.toLong(),
+            kind = "text",
+            label = null,
+            text = t
+        )
+    }
+
+    /** 直接发送一段文本给指定设备（对方同意后出现在「文件」页，可复制） */
+    fun shareText(text: String, peerIds: List<String>) {
+        val t = text.trim()
+        if (t.isEmpty()) {
+            _events.tryEmit("文本内容为空")
+            return
+        }
+        if (t.length > 20000) {
+            _events.tryEmit("文本过长（最多 20000 字）")
+            return
+        }
+        val item = newTextItem(t)
+        shareItems(listOf(item), textPreview(t, 24), peerIds)
     }
 
     private suspend fun importSharedUris(uris: List<Uri>): List<SharedFile> {
@@ -639,10 +659,18 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     }
                     _outgoing.update { list -> list.map { if (it.id == outId) it.copy(status = status) else it } }
                     when (outcome) {
-                        ShareOutcome.ACCEPTED -> _sessions.update { list ->
-                            list.map { s ->
-                                if (s.id == reqId && s.status == SessionStatus.WAITING)
-                                    s.copy(status = SessionStatus.TRANSFERRING) else s
+                        ShareOutcome.ACCEPTED -> {
+                            _sessions.update { list ->
+                                list.map { s ->
+                                    if (s.id == reqId && s.status == SessionStatus.WAITING)
+                                        s.copy(status = SessionStatus.TRANSFERRING) else s
+                                }
+                            }
+                            // 文本随共享请求一起送达，无需再下载文件，直接标记完成
+                            val textItems = items.filter { it.kind == "text" }
+                            if (textItems.isNotEmpty()) {
+                                textItems.forEach { markSessionFile(reqId, it.token, FileTransferState.DONE) }
+                                settleSession(reqId)
                             }
                         }
                         ShareOutcome.REJECTED -> {
@@ -1108,6 +1136,39 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 val id = UUID.randomUUID().toString()
                 val safeName = sanitizeFileName(item.name)
                 val cancelledBeforeStart = runtime.isCancelled(item.token)
+                if (item.kind == "text") {
+                    val body = item.text.orEmpty()
+                    val size = if (item.size > 0) item.size else body.toByteArray(Charsets.UTF_8).size.toLong()
+                    val ok = body.isNotBlank()
+                    addTransfer(
+                        TransferItem(
+                            id = id, name = item.name, kind = "text", label = item.label,
+                            peerName = p.fromName, totalBytes = size,
+                            bytes = if (ok) size else 0,
+                            status = when {
+                                cancelledBeforeStart -> TransferStatus.CANCELLED
+                                ok -> TransferStatus.SAVED
+                                else -> TransferStatus.FAILED
+                            },
+                            message = when {
+                                cancelledBeforeStart -> "已取消"
+                                ok -> "已保存文本"
+                                else -> "文本内容为空"
+                            },
+                            sessionId = sid, token = item.token,
+                            text = if (ok) body else null
+                        )
+                    )
+                    when {
+                        cancelledBeforeStart -> markSessionFile(sid, item.token, FileTransferState.CANCELLED)
+                        ok -> {
+                            markSessionFile(sid, item.token, FileTransferState.DONE, bytes = size)
+                            _events.tryEmit("已收到文本")
+                        }
+                        else -> markSessionFile(sid, item.token, FileTransferState.FAILED)
+                    }
+                    continue
+                }
                 addTransfer(
                     TransferItem(
                         id = id, name = item.name, kind = item.kind, label = item.label,

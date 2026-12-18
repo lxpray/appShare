@@ -35,10 +35,12 @@ data class ShareItem(
     val token: String,
     val name: String,
     val size: Long,
-    val kind: String, // "app" | "file"
+    val kind: String, // "app" | "file" | "text"
     val label: String? = null,
     val packageName: String? = null,
-    val versionName: String? = null
+    val versionName: String? = null,
+    /** kind == "text" 时的文本内容 */
+    val text: String? = null
 )
 
 /** 共享请求（发送方 -> 接收方） */
@@ -87,7 +89,9 @@ data class TransferItem(
     val time: Long = System.currentTimeMillis(),
     /** 所属传输会话与文件 token，用于传输中取消 */
     val sessionId: String? = null,
-    val token: String? = null
+    val token: String? = null,
+    /** kind == "text" 时的文本内容 */
+    val text: String? = null
 )
 
 /** 传输中卡片：单个文件的状态 */
@@ -168,6 +172,7 @@ object Protocol {
         item.label?.let { put("label", it) }
         item.packageName?.let { put("packageName", it) }
         item.versionName?.let { put("versionName", it) }
+        item.text?.let { put("text", it) }
     }
 
     fun itemFromJson(o: JSONObject): ShareItem = ShareItem(
@@ -177,7 +182,8 @@ object Protocol {
         kind = o.optString("kind", "file"),
         label = optStr(o, "label"),
         packageName = optStr(o, "packageName"),
-        versionName = optStr(o, "versionName")
+        versionName = optStr(o, "versionName"),
+        text = optStr(o, "text")
     )
 
     fun payloadToJson(p: SharePayload): JSONObject = JSONObject().apply {

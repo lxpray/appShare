@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -51,6 +52,7 @@ import com.appshare.model.OutgoingRequest
 import com.appshare.model.OutgoingStatus
 import com.appshare.model.SharePayload
 import com.appshare.util.formatSize
+import com.appshare.util.textPreview
 
 @Composable
 fun IncomingShareDialog(payload: SharePayload, onAccept: () -> Unit, onDecline: () -> Unit) {
@@ -96,9 +98,14 @@ fun IncomingShareDialog(payload: SharePayload, onAccept: () -> Unit, onDecline: 
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    if (item.kind == "app") Icons.Rounded.Android else Icons.Rounded.Description,
+                                    when (item.kind) {
+                                        "app" -> Icons.Rounded.Android
+                                        "text" -> Icons.Rounded.Notes
+                                        else -> Icons.Rounded.Description
+                                    },
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (item.kind == "text") MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -113,15 +120,26 @@ fun IncomingShareDialog(payload: SharePayload, onAccept: () -> Unit, onDecline: 
                                 )
                                 Text(
                                     buildString {
-                                        if (item.kind == "app") {
-                                            append("应用")
-                                            if (!item.versionName.isNullOrBlank()) append(" v${item.versionName}")
-                                            append(" · ")
+                                        when (item.kind) {
+                                            "app" -> {
+                                                append("应用")
+                                                if (!item.versionName.isNullOrBlank()) append(" v${item.versionName}")
+                                                append(" · ")
+                                                append(formatSize(item.size))
+                                            }
+                                            "text" -> {
+                                                val body = item.text.orEmpty()
+                                                append("文本 · ${body.length} 字")
+                                                val preview = textPreview(body, 24)
+                                                if (preview.isNotEmpty()) append(" · $preview")
+                                            }
+                                            else -> append(formatSize(item.size))
                                         }
-                                        append(formatSize(item.size))
                                     },
                                     fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -136,10 +154,14 @@ fun IncomingShareDialog(payload: SharePayload, onAccept: () -> Unit, onDecline: 
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    if (payload.items.any { it.kind == "app" }) {
-                        "同意后将自动接收并安装应用，整个流程无需其他操作。"
-                    } else {
-                        "同意后将自动接收文件并保存到 下载/appShare。"
+                    when {
+                        payload.items.any { it.kind == "app" } ->
+                            "同意后将自动接收并安装应用，整个流程无需其他操作。"
+                        payload.items.all { it.kind == "text" } ->
+                            "同意后将接收文本并保存到文件记录，可随时复制。"
+                        payload.items.any { it.kind == "text" } ->
+                            "同意后文件将保存到 下载/appShare，文本会保存到文件记录。"
+                        else -> "同意后将自动接收文件并保存到 下载/appShare。"
                     },
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -165,6 +187,41 @@ fun IncomingShareDialog(payload: SharePayload, onAccept: () -> Unit, onDecline: 
             }
         }
     }
+}
+
+@Composable
+fun SendTextDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("发送文本", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        text = {
+            Column {
+                Text(
+                    "对方同意后会直接出现在「文件」页，可长按选择或一键复制",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(20000) },
+                    modifier = Modifier.fillMaxWidth().height(150.dp),
+                    placeholder = { Text("输入要发送的文本…", fontSize = 14.sp) },
+                    supportingText = if (text.isNotEmpty()) {
+                        { Text("${text.length} 字", fontSize = 11.sp) }
+                    } else null
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSend(text.trim()) },
+                enabled = text.isNotBlank()
+            ) { Text("选择设备") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }
 
 @Composable

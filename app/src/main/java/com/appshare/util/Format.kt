@@ -52,7 +52,7 @@ fun guessMime(name: String): String {
 /** 文件类型分类（文件页面筛选用） */
 enum class FileCategory(val label: String) {
     ALL("全部"), PACKAGE("安装包"), DOCUMENT("文档"), IMAGE("图片"),
-    VIDEO("视频"), AUDIO("音频"), ARCHIVE("压缩包"), OTHER("其他")
+    VIDEO("视频"), AUDIO("音频"), ARCHIVE("压缩包"), OTHER("其他"), TEXT("文本")
 }
 
 private val PACKAGE_EXT = setOf("apk", "apks", "xapk", "apkm")
@@ -72,7 +72,14 @@ fun fileExtension(name: String): String {
 /** 是否是可安装的安装包文件（apk / apks / xapk / apkm） */
 fun isInstallableFile(name: String): Boolean = fileExtension(name) in PACKAGE_EXT
 
-fun fileCategory(name: String): FileCategory {
+/** 文本摘要：合并空白并截断，用于标题/预览 */
+fun textPreview(text: String, max: Int = 40): String {
+    val oneLine = text.trim().replace(Regex("\\s+"), " ")
+    return if (oneLine.length > max) oneLine.take(max) + "…" else oneLine
+}
+
+fun fileCategory(name: String, kind: String? = null): FileCategory {
+    if (kind == "text") return FileCategory.TEXT
     val ext = fileExtension(name)
     return when {
         ext in PACKAGE_EXT -> FileCategory.PACKAGE

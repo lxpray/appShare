@@ -54,6 +54,7 @@ data class PeerPickerRequest(
     val kind: String,
     val app: AppItem? = null,
     val files: List<SharedFile> = emptyList(),
+    val text: String? = null,
     val title: String = ""
 )
 
@@ -84,6 +85,7 @@ fun AppRoot() {
     var exportResult by remember { mutableStateOf<Pair<String, String>?>(null) }
     var peerPicker by remember { mutableStateOf<PeerPickerRequest?>(null) }
     var addPeerDialog by remember { mutableStateOf(false) }
+    var showTextDialog by remember { mutableStateOf(false) }
     var renameDialog by remember { mutableStateOf(false) }
     var showPermDialog by remember { mutableStateOf(false) }
     var pendingInstall by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -265,6 +267,7 @@ fun AppRoot() {
                         deviceId = engine.selfId,
                         deviceName = deviceName,
                         onAddFiles = { addSharedPicker.launch(arrayOf("*/*")) },
+                        onSendText = { showTextDialog = true },
                         onRemoveShared = { engine.removeShared(it.token) },
                         onShareFile = {
                             peerPicker = PeerPickerRequest(kind = "file", files = listOf(it), title = "共享文件")
@@ -326,10 +329,14 @@ fun AppRoot() {
     }
 
     peerPicker?.let { req ->
+        val subtitle = when {
+            req.app != null -> "应用 · v${req.app.versionName.ifEmpty { "-" }} · ${formatSize(req.app.sizeBytes)}"
+            req.kind == "text" -> "文本 · ${req.text.orEmpty().length} 字 · ${com.appshare.util.textPreview(req.text.orEmpty(), 24)}"
+            else -> req.files.joinToString("、") { it.name }.let { if (it.length > 42) it.take(42) + "…" else it }
+        }
         PeerPickerSheet(
             title = req.title,
-            subtitle = req.app?.let { "应用 · v${it.versionName.ifEmpty { "-" }} · ${formatSize(it.sizeBytes)}" }
-                ?: req.files.joinToString("、") { it.name }.let { if (it.length > 42) it.take(42) + "…" else it },
+            subtitle = subtitle,
             peers = peers,
             checkPeer = { peer ->
                 val pkg = req.app?.packageName
@@ -346,6 +353,8 @@ fun AppRoot() {
                 val appItem = req.app
                 if (appItem != null) {
                     scope.launch { engine.shareApp(appItem.packageName, ids) }
+                } else if (req.kind == "text") {
+                    engine.shareText(req.text.orEmpty(), ids)
                 } else {
                     engine.shareFiles(req.files, ids)
                 }
@@ -417,6 +426,16 @@ fun AppRoot() {
             onWithObb = { InstallCenter.answerObb(ObbChoice.WITH_OBB) },
             onApkOnly = { InstallCenter.answerObb(ObbChoice.APK_ONLY) },
             onCancel = { InstallCenter.answerObb(ObbChoice.CANCEL) }
+        )
+    }
+
+    if (showTextDialog) {
+        SendTextDialog(
+            onDismiss = { showTextDialog = false },
+            onSend = { text ->
+                showTextDialog = false
+                peerPicker = PeerPickerRequest(kind = "text", text = text, title = "发送文本")
+            }
         )
     }
 

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -94,6 +95,7 @@ fun ShareScreen(
     deviceId: String,
     deviceName: String,
     onAddFiles: () -> Unit,
+    onSendText: () -> Unit,
     onRemoveShared: (SharedFile) -> Unit,
     onShareFile: (SharedFile) -> Unit,
     onSendFilesToPeer: (Peer) -> Unit,
@@ -156,9 +158,15 @@ fun ShareScreen(
         }
         item {
             SectionHeader("共享文件", action = {
-                TextButton(onClick = onAddFiles) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("添加文件", fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onSendText) {
+                        Icon(Icons.Rounded.Notes, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Text("发送文本", fontSize = 13.sp)
+                    }
+                    TextButton(onClick = onAddFiles) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("添加文件", fontSize = 13.sp)
+                    }
                 }
             })
         }
