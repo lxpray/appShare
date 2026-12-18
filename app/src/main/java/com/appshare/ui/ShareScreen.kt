@@ -79,7 +79,9 @@ import com.appshare.model.TransferDir
 import com.appshare.model.TransferSession
 import com.appshare.util.DeviceCaps
 import com.appshare.util.QrCodec
+import com.appshare.util.formatEta
 import com.appshare.util.formatSize
+import com.appshare.util.formatSpeed
 import kotlinx.coroutines.delay
 
 @Composable
@@ -408,7 +410,7 @@ private fun SessionFileRow(f: SessionFile, onCancel: () -> Unit) {
     val pct = (progress * 100).toInt()
     val statusText = when (f.state) {
         FileTransferState.PENDING -> "等待中"
-        FileTransferState.TRANSFERRING -> "$pct% · ${formatSize(f.bytes)} / ${formatSize(f.size)}"
+        FileTransferState.TRANSFERRING -> "$pct%"
         FileTransferState.DONE -> "已完成 · ${formatSize(f.size)}"
         FileTransferState.CANCELLED -> "已取消"
         FileTransferState.FAILED -> "失败"
@@ -448,6 +450,23 @@ private fun SessionFileRow(f: SessionFile, onCancel: () -> Unit) {
                 color = barColor,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
+            if (f.state == FileTransferState.TRANSFERRING) {
+                val eta = formatEta(f.size - f.bytes, f.speedBps)
+                val detail = buildString {
+                    append(formatSize(f.bytes))
+                    append(" / ")
+                    append(formatSize(f.size))
+                    if (f.speedBps > 0) append(" · ${formatSpeed(f.speedBps)}")
+                    if (eta.isNotEmpty()) append(" · $eta")
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    detail,
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
         if (f.state == FileTransferState.PENDING || f.state == FileTransferState.TRANSFERRING) {
             IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {

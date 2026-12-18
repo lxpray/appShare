@@ -116,9 +116,11 @@ object ShareClient {
     }
 
     /**
-     * 下载文件，返回写入字节数；onProgress(done, total)。
+     * 下载文件（支持断点续传），返回写入字节总数（含续传前已有部分）；onProgress(done, total) 中为绝对进度。
+     * startOffset > 0 时会发送 Range 请求从已有字节继续写（追加写入 dest）；
      * sid 为所属会话 id（发送端据此上报该会话的文件进度）；shouldCancel 返回 true 时立即中断并抛 DownloadCancelledException。
      * 发送端标记取消后返回 HTTP 410，同样抛 DownloadCancelledException。
+     * 续传位置与服务端不一致（416/RANGE_MISMATCH）时抛异常，由调用方删除临时文件后重试。
      */
     fun download(
         host: String,
@@ -126,6 +128,7 @@ object ShareClient {
         token: String,
         dest: File,
         sid: String? = null,
+        startOffset: Long = 0L,
         shouldCancel: () -> Boolean = { false },
         onProgress: (Long, Long) -> Unit
     ): Long {
@@ -136,15 +139,32 @@ object ShareClient {
             // 较短读超时：取消/对端中止时能更快从阻塞的 read 中退出并检测取消标记
             readTimeout = 1500
             requestMethod = "GET"
+            if (startOffset > 0) setRequestProperty("Range", "bytes=$startOffset-")
         }
         try {
-            if (conn.responseCode == 410) throw DownloadCancelledException()
-            if (conn.responseCode != 200) throw RuntimeException("HTTP ${conn.responseCode}")
-            val total = conn.contentLengthLong.takeIf { it > 0 } ?: 0L
+            val code = conn.responseCode
+            if (code == 410) throw DownloadCancelledException()
+            if (code == 416) throw RuntimeException("HTTP 416")
+            if (code != 200 && code != 206) throw RuntimeException("HTTP $code")
+            val offset: Long
+            val total: Long
+            if (code == 206) {
+                val range = conn.getHeaderField("Content-Range")
+                val s = parseContentRangeStart(range) ?: startOffset
+                val t = parseContentRangeTotal(range) ?: (s + conn.contentLengthLong)
+                if (s != startOffset) throw RuntimeException("RANGE_MISMATCH")
+                offset = s
+                total = t
+            } else {
+                offset = 0L
+                total = conn.contentLengthLong.takeIf { it > 0 } ?: 0L
+            }
             dest.parentFile?.mkdirs()
-            var done = 0L
+            if (offset == 0L && dest.exists()) dest.delete()
+            var done = offset
+            onProgress(done, total)
             conn.inputStream.use { inp ->
-                FileOutputStream(dest).use { out ->
+                FileOutputStream(dest, offset > 0).use { out ->
                     val buf = ByteArray(64 * 1024)
                     var timeouts = 0
                     while (true) {
@@ -179,6 +199,16 @@ object ShareClient {
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun parseContentRangeStart(v: String?): Long? {
+        val m = Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)").find(v ?: return null) ?: return null
+        return m.groupValues[1].toLongOrNull()
+    }
+
+    private fun parseContentRangeTotal(v: String?): Long? {
+        val m = Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)").find(v ?: return null) ?: return null
+        return m.groupValues[3].toLongOrNull()
     }
 
     /** 通知对端取消某会话的单个文件或整个会话（发送端/接收端双向使用） */

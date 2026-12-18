@@ -142,10 +142,14 @@ class HttpFileServer(private val handler: (HttpRequest) -> HttpResponse) {
         val code = resp.code
         val reason = when (code) {
             200 -> "OK"
+            206 -> "Partial Content"
             400 -> "Bad Request"
             404 -> "Not Found"
             405 -> "Method Not Allowed"
-            else -> if (code == 500) "Internal Server Error" else "Error"
+            410 -> "Gone"
+            416 -> "Range Not Satisfiable"
+            500 -> "Internal Server Error"
+            else -> "Error"
         }
         val len = when {
             resp.file != null -> resp.fileLength

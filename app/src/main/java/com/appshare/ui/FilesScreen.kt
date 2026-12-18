@@ -53,7 +53,9 @@ import com.appshare.model.TransferItem
 import com.appshare.model.TransferStatus
 import com.appshare.util.FileCategory
 import com.appshare.util.fileCategory
+import com.appshare.util.formatEta
 import com.appshare.util.formatSize
+import com.appshare.util.formatSpeed
 import com.appshare.util.formatTime
 import com.appshare.util.isInstallableFile
 
@@ -335,8 +337,14 @@ private fun TransferCard(
                     modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
                 )
                 Spacer(Modifier.height(6.dp))
+                val eta = formatEta(t.totalBytes - t.bytes, t.speedBps)
                 Text(
-                    "正在接收 ${formatSize(t.bytes)} / ${formatSize(t.totalBytes)} · ${(progress * 100).toInt()}%",
+                    buildString {
+                        append("正在接收 ${formatSize(t.bytes)} / ${formatSize(t.totalBytes)} · ${(progress * 100).toInt()}%")
+                        if (t.speedBps > 0) append(" · ${formatSpeed(t.speedBps)}")
+                        if (eta.isNotEmpty()) append(" · $eta")
+                        if (!t.message.isNullOrBlank()) append(" · ${t.message}")
+                    },
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

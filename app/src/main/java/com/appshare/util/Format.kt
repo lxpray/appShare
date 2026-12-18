@@ -17,6 +17,26 @@ fun formatSize(bytes: Long): String {
 
 fun formatTime(ts: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
 
+/** 传输速度：B/s、KB/s、MB/s */
+fun formatSpeed(bytesPerSec: Long): String {
+    if (bytesPerSec <= 0) return "0 B/s"
+    if (bytesPerSec < 1024) return "$bytesPerSec B/s"
+    val kb = bytesPerSec / 1024.0
+    if (kb < 1024) return String.format(Locale.US, "%.1f KB/s", kb)
+    return String.format(Locale.US, "%.1f MB/s", kb / 1024.0)
+}
+
+/** 剩余时间：不足 1 分钟显示秒，否则显示「x 分 y 秒」；未知返回空串 */
+fun formatEta(remainingBytes: Long, speedBps: Long): String {
+    if (remainingBytes <= 0 || speedBps <= 0) return ""
+    val sec = (remainingBytes.toDouble() / speedBps).coerceAtLeast(1.0).toLong()
+    return when {
+        sec < 60 -> "剩 ${sec} 秒"
+        sec < 3600 -> "剩 ${sec / 60} 分 ${sec % 60} 秒"
+        else -> "剩 ${sec / 3600} 小时 ${(sec % 3600) / 60} 分"
+    }
+}
+
 fun sanitizeFileName(name: String): String =
     name.replace(Regex("[\\\\/:*?\"<>|\\r\\n\\t]+"), "_").trim().ifEmpty { "file" }
 

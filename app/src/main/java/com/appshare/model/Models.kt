@@ -79,6 +79,8 @@ data class TransferItem(
     val peerName: String,
     val totalBytes: Long,
     val bytes: Long = 0,
+    /** 当前传输速度（字节/秒），仅下载中有效 */
+    val speedBps: Long = 0,
     val status: TransferStatus = TransferStatus.DOWNLOADING,
     val message: String? = null,
     val localPath: String? = null,
@@ -102,6 +104,8 @@ data class SessionFile(
     val kind: String,
     val size: Long,
     val bytes: Long = 0,
+    /** 当前传输速度（字节/秒），仅传输中有效 */
+    val speedBps: Long = 0,
     val state: FileTransferState = FileTransferState.PENDING
 ) {
     val terminal: Boolean

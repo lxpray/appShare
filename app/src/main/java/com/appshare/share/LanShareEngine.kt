@@ -160,6 +160,38 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             cancelAll.get() || (token != null && cancelledTokens.containsKey(token))
     }
 
+    /** 滑动平均传输速度（字节/秒） */
+    private class SpeedMeter {
+        private var lastTime = 0L
+        private var lastBytes = 0L
+        private var speed = 0.0
+
+        fun update(bytes: Long): Long {
+            val now = System.currentTimeMillis()
+            if (lastTime == 0L) {
+                lastTime = now
+                lastBytes = bytes
+                return 0L
+            }
+            val dt = now - lastTime
+            if (dt < 100) return speed.toLong()
+            val inst = ((bytes - lastBytes) * 1000.0 / dt).coerceAtLeast(0.0)
+            speed = if (speed <= 0.0) inst else speed * 0.6 + inst * 0.4
+            lastTime = now
+            lastBytes = bytes
+            return speed.toLong()
+        }
+    }
+
+    private val speedMeters = ConcurrentHashMap<String, SpeedMeter>()
+
+    private fun speedOf(key: String, bytes: Long): Long =
+        speedMeters.getOrPut(key) { SpeedMeter() }.update(bytes)
+
+    private fun clearSpeed(key: String) {
+        speedMeters.remove(key)
+    }
+
     private val runtimes = ConcurrentHashMap<String, SessionRuntime>()
     private val removalJobs = ConcurrentHashMap<String, Job>()
     private val lastProgressAt = ConcurrentHashMap<String, Long>()
@@ -207,7 +239,8 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     bytes != null -> bytes
                     state == FileTransferState.DONE -> f.size
                     else -> f.bytes
-                }
+                },
+                speedBps = if (state == FileTransferState.TRANSFERRING) f.speedBps else 0L
             )
         }
     }
@@ -651,7 +684,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 req.method == "POST" && req.path == "/api/share" -> handleShare(req)
                 req.method == "POST" && req.path == "/api/cancel" -> handleCancel(req)
                 req.method == "GET" && req.path.startsWith("/api/file/") ->
-                    handleFile(req.path.removePrefix("/api/file/"), req.query)
+                    handleFile(req.path.removePrefix("/api/file/"), req.query, req.headers["range"])
                 else -> HttpResponse(code = 404, body = "{\"error\":\"not found\"}".toByteArray())
             }
         } catch (_: Exception) {
@@ -723,7 +756,33 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             }
             ?.takeIf { it.isNotBlank() }
 
-    private fun handleFile(token: String, query: String): HttpResponse {
+    /** 解析 Range 请求头，返回 [start, end]（end 为闭区间；无法解析返回 null） */
+    private fun parseRange(header: String?, length: Long): Pair<Long, Long>? {
+        val h = header?.trim().orEmpty()
+        if (!h.startsWith("bytes=")) return null
+        val spec = h.removePrefix("bytes=").substringBefore(',').trim()
+        if (!spec.contains('-')) return null
+        val left = spec.substringBefore('-').trim()
+        val right = spec.substringAfter('-').trim()
+        val start: Long
+        var end: Long
+        if (left.isEmpty()) {
+            // 后缀范围：最后 N 字节
+            val n = right.toLongOrNull() ?: return null
+            if (n <= 0) return null
+            start = (length - n).coerceAtLeast(0L)
+            end = length - 1
+        } else {
+            start = left.toLongOrNull() ?: return null
+            end = right.toLongOrNull() ?: (length - 1)
+        }
+        if (start < 0 || start >= length) return null
+        end = end.coerceAtMost(length - 1)
+        if (end < start) return null
+        return start to end
+    }
+
+    private fun handleFile(token: String, query: String, rangeHeader: String?): HttpResponse {
         val entry = registry[token]
             ?: return HttpResponse(code = 404, body = "{\"error\":\"not found\"}".toByteArray())
         if (!entry.file.exists()) {
@@ -735,33 +794,57 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             return HttpResponse(code = 410, body = "{\"error\":\"cancelled\"}".toByteArray())
         }
         val length = entry.file.length()
+        val hasRange = !rangeHeader.isNullOrBlank() && rangeHeader.trim().startsWith("bytes=")
+        val range = if (hasRange) parseRange(rangeHeader, length) else null
+        if (hasRange && range == null) {
+            return HttpResponse(
+                code = 416,
+                body = "{\"error\":\"range\"}".toByteArray(),
+                extraHeaders = mapOf("Content-Range" to "bytes */$length")
+            )
+        }
+        val start = range?.first ?: 0L
+        val end = range?.second ?: (length - 1)
+        val partial = range != null
+        val respLength = if (length == 0L) 0L else end - start + 1
         val ascii = entry.name.filter { it.code in 32..126 && it != '"' }.ifEmpty { "download" }
-        val stream: ((OutputStream) -> Unit)? = if (sid == null) null else { out ->
-            if (runtime?.isCancelled(token) != true) {
-                updateSessionFile(sid, token) { f ->
-                    if (f.state == FileTransferState.PENDING) f.copy(state = FileTransferState.TRANSFERRING) else f
-                }
-                _sessions.update { list ->
-                    list.map { s ->
-                        if (s.id == sid && s.status == SessionStatus.WAITING) s.copy(status = SessionStatus.TRANSFERRING) else s
+        val stream: ((OutputStream) -> Unit)? = if (sid == null && !partial) null else { out ->
+            if (sid == null || runtime?.isCancelled(token) != true) {
+                if (sid != null) {
+                    updateSessionFile(sid, token) { f ->
+                        val st = if (f.state == FileTransferState.PENDING) FileTransferState.TRANSFERRING else f.state
+                        f.copy(state = st, bytes = maxOf(f.bytes, start))
+                    }
+                    _sessions.update { list ->
+                        list.map { s ->
+                            if (s.id == sid && s.status == SessionStatus.WAITING) s.copy(status = SessionStatus.TRANSFERRING) else s
+                        }
                     }
                 }
-                entry.file.inputStream().use { inp ->
+                java.io.RandomAccessFile(entry.file, "r").use { raf ->
+                    raf.seek(start)
                     val buf = ByteArray(64 * 1024)
-                    var done = 0L
+                    var done = start
+                    var remaining = respLength
                     var cancelled = false
-                    while (true) {
-                        if (runtime?.isCancelled(token) == true) {
+                    while (remaining > 0) {
+                        if (sid != null && runtime?.isCancelled(token) == true) {
                             cancelled = true
                             break
                         }
-                        val n = inp.read(buf)
+                        val n = raf.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
                         if (n < 0) break
                         out.write(buf, 0, n)
                         done += n
-                        if (progressThrottleOk("s:$sid:$token")) {
+                        remaining -= n
+                        if (sid != null && progressThrottleOk("s:$sid:$token")) {
+                            val spd = speedOf("s:$sid:$token", done)
                             updateSessionFile(sid, token) { f ->
-                                f.copy(bytes = done.coerceAtMost(length), state = FileTransferState.TRANSFERRING)
+                                f.copy(
+                                    bytes = done.coerceAtMost(length),
+                                    state = FileTransferState.TRANSFERRING,
+                                    speedBps = spd
+                                )
                             }
                         }
                     }
@@ -769,27 +852,34 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         out.flush()
                     } catch (_: Exception) {
                     }
-                    when {
-                        cancelled || runtime?.isCancelled(token) == true ->
-                            markSessionFile(sid, token, FileTransferState.CANCELLED)
-                        length > 0 && done >= length -> {
-                            markSessionFile(sid, token, FileTransferState.DONE, bytes = length)
-                            settleSession(sid)
-                        }
-                        else -> {
-                            markSessionFile(sid, token, FileTransferState.FAILED)
-                            settleSession(sid)
+                    if (sid != null) {
+                        clearSpeed("s:$sid:$token")
+                        when {
+                            cancelled || runtime?.isCancelled(token) == true ->
+                                markSessionFile(sid, token, FileTransferState.CANCELLED)
+                            length > 0 && done >= length -> {
+                                markSessionFile(sid, token, FileTransferState.DONE, bytes = length)
+                                settleSession(sid)
+                            }
+                            else -> {
+                                markSessionFile(sid, token, FileTransferState.FAILED)
+                                settleSession(sid)
+                            }
                         }
                     }
                 }
             }
         }
+        val extra = HashMap<String, String>()
+        extra["Content-Disposition"] = "attachment; filename=\"$ascii\""
+        extra["Accept-Ranges"] = "bytes"
+        if (partial && length > 0) extra["Content-Range"] = "bytes $start-$end/$length"
         return HttpResponse(
-            code = 200,
+            code = if (partial) 206 else 200,
             contentType = "application/octet-stream",
             file = if (stream == null) entry.file else null,
-            fileLength = length,
-            extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"$ascii\""),
+            fileLength = respLength,
+            extraHeaders = extra,
             stream = stream
         )
     }
@@ -938,36 +1028,82 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     continue
                 }
                 val dest = File(receivedDir, "${id.take(6)}_$safeName")
+                val part = File(receivedDir, "${id.take(6)}_$safeName.part")
                 updateSessionFile(sid, item.token) { it.copy(state = FileTransferState.TRANSFERRING) }
                 try {
-                    val downloaded = ShareClient.download(
-                        host = p.fromHost,
-                        port = p.fromPort,
-                        token = item.token,
-                        dest = dest,
-                        sid = sid,
-                        shouldCancel = { runtime.isCancelled(item.token) },
-                        onProgress = { got, total ->
-                            val totalKnown = if (total > 0) total else item.size
-                            if (progressThrottleOk("r:$id")) {
-                                updateTransfer(id) {
-                                    it.copy(bytes = got, totalBytes = if (totalKnown > 0) totalKnown else it.totalBytes)
+                    var downloaded = 0L
+                    var attempt = 0
+                    while (true) {
+                        attempt++
+                        try {
+                            val existing = if (part.exists()) part.length() else 0L
+                            downloaded = ShareClient.download(
+                                host = p.fromHost,
+                                port = p.fromPort,
+                                token = item.token,
+                                dest = part,
+                                sid = sid,
+                                startOffset = existing,
+                                shouldCancel = { runtime.isCancelled(item.token) },
+                                onProgress = { got, total ->
+                                    val totalKnown = if (total > 0) total else item.size
+                                    if (progressThrottleOk("r:$id")) {
+                                        val spd = speedOf("r:$id", got)
+                                        updateTransfer(id) {
+                                            it.copy(
+                                                bytes = got,
+                                                totalBytes = if (totalKnown > 0) totalKnown else it.totalBytes,
+                                                speedBps = spd,
+                                                message = if (attempt > 1) "正在续传…" else it.message
+                                            )
+                                        }
+                                    }
+                                    if (progressThrottleOk("s:$sid:${item.token}")) {
+                                        val spd = speedOf("s:$sid:${item.token}", got)
+                                        updateSessionFile(sid, item.token) { f ->
+                                            f.copy(
+                                                bytes = got.coerceAtMost(if (f.size > 0) f.size else got),
+                                                state = FileTransferState.TRANSFERRING,
+                                                speedBps = spd
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                            break
+                        } catch (e: DownloadCancelledException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (runtime.isCancelled(item.token)) throw DownloadCancelledException()
+                            val msg = e.message.orEmpty()
+                            if (attempt >= 3) throw e
+                            if (msg.contains("416") || msg.contains("RANGE_MISMATCH")) {
+                                try {
+                                    part.delete()
+                                } catch (_: Exception) {
                                 }
                             }
-                            if (progressThrottleOk("s:$sid:${item.token}")) {
-                                updateSessionFile(sid, item.token) { f ->
-                                    f.copy(
-                                        bytes = got.coerceAtMost(if (f.size > 0) f.size else got),
-                                        state = FileTransferState.TRANSFERRING
-                                    )
-                                }
+                            updateTransfer(id) {
+                                it.copy(message = "连接中断，正在续传…")
                             }
+                            delay(1000)
                         }
-                    )
+                    }
+                    clearSpeed("r:$id")
+                    clearSpeed("s:$sid:${item.token}")
+                    if (!part.renameTo(dest)) {
+                        try {
+                            part.copyTo(dest, overwrite = true)
+                            part.delete()
+                        } catch (_: Exception) {
+                        }
+                    }
                     updateTransfer(id) {
                         it.copy(
                             bytes = downloaded,
                             totalBytes = if (item.size > 0) item.size else downloaded,
+                            speedBps = 0,
+                            message = null,
                             localPath = dest.absolutePath
                         )
                     }
@@ -991,23 +1127,29 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         _events.tryEmit("已接收文件：${item.name}")
                     }
                 } catch (_: DownloadCancelledException) {
+                    clearSpeed("r:$id")
+                    clearSpeed("s:$sid:${item.token}")
                     dest.delete()
+                    part.delete()
                     updateTransfer(id) {
-                        it.copy(status = TransferStatus.CANCELLED, message = "已取消", localPath = null)
+                        it.copy(status = TransferStatus.CANCELLED, message = "已取消", localPath = null, speedBps = 0)
                     }
                     markSessionFile(sid, item.token, FileTransferState.CANCELLED)
                 } catch (e: Exception) {
+                    clearSpeed("r:$id")
+                    clearSpeed("s:$sid:${item.token}")
                     // 对端取消会关闭连接，稍等取消通知到达再判定是取消还是失败
                     if (!runtime.isCancelled(item.token)) delay(350)
                     if (runtime.isCancelled(item.token)) {
                         dest.delete()
+                        part.delete()
                         updateTransfer(id) {
-                            it.copy(status = TransferStatus.CANCELLED, message = "对方已取消", localPath = null)
+                            it.copy(status = TransferStatus.CANCELLED, message = "对方已取消", localPath = null, speedBps = 0)
                         }
                         markSessionFile(sid, item.token, FileTransferState.CANCELLED)
                     } else {
                         updateTransfer(id) {
-                            it.copy(status = TransferStatus.FAILED, message = e.message ?: "接收失败")
+                            it.copy(status = TransferStatus.FAILED, message = e.message ?: "接收失败", speedBps = 0)
                         }
                         markSessionFile(sid, item.token, FileTransferState.FAILED)
                         _events.tryEmit("接收失败：${e.message}")
