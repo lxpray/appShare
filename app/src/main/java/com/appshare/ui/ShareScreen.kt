@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
@@ -78,6 +79,7 @@ import com.appshare.model.SessionStatus
 import com.appshare.model.SharedFile
 import com.appshare.model.TransferDir
 import com.appshare.model.TransferSession
+import com.appshare.model.TrustedDevice
 import com.appshare.util.DeviceCaps
 import com.appshare.util.QrCodec
 import com.appshare.util.formatEta
@@ -102,6 +104,8 @@ fun ShareScreen(
     onAddManualPeer: () -> Unit,
     onRefreshNearby: () -> Unit,
     onAddPeerFromQr: (String) -> Unit,
+    trustedDevices: List<TrustedDevice>,
+    onRemoveTrusted: (String) -> Unit,
     onCancelSessionFile: (String, String) -> Unit,
     onCancelSessionAll: (String) -> Unit,
 ) {
@@ -109,6 +113,7 @@ fun ShareScreen(
     var nearbyRefreshing by remember { mutableStateOf(false) }
     var showMyQr by remember { mutableStateOf(false) }
     var showScanner by remember { mutableStateOf(false) }
+    var showTrusted by remember { mutableStateOf(false) }
     val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             showScanner = true
@@ -143,7 +148,9 @@ fun ShareScreen(
                 peerCount = peers.size,
                 ips = ips,
                 onShowQr = { showMyQr = true },
-                onScan = { openScanner() }
+                onScan = { openScanner() },
+                trustedCount = trustedDevices.size,
+                onShowTrusted = { showTrusted = true }
             )
         }
         if (activeSessions.isNotEmpty()) {
@@ -232,6 +239,13 @@ fun ShareScreen(
             deviceId = deviceId,
             deviceName = deviceName,
             onDismiss = { showMyQr = false }
+        )
+    }
+    if (showTrusted) {
+        TrustedDevicesDialog(
+            devices = trustedDevices,
+            onRemove = { onRemoveTrusted(it.id) },
+            onDismiss = { showTrusted = false }
         )
     }
     if (showScanner) {
@@ -492,7 +506,15 @@ private fun SessionFileRow(f: SessionFile, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun ServiceCard(port: Int, peerCount: Int, ips: List<String>, onShowQr: () -> Unit, onScan: () -> Unit) {
+private fun ServiceCard(
+    port: Int,
+    peerCount: Int,
+    ips: List<String>,
+    onShowQr: () -> Unit,
+    onScan: () -> Unit,
+    trustedCount: Int,
+    onShowTrusted: () -> Unit
+) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -577,6 +599,31 @@ private fun ServiceCard(port: Int, peerCount: Int, ips: List<String>, onShowQr: 
                     )
                     Spacer(Modifier.width(4.dp))
                     Text("扫码连接", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.2f))
+                        .clickable { onShowTrusted() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (trustedCount > 0) "信任设备 $trustedCount" else "信任设备",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
         }

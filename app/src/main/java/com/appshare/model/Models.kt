@@ -128,6 +128,28 @@ data class TransferSession(
     val message: String? = null
 )
 
+/** 受信任设备（首次 PIN 验证并信任后保存，下次共享免验证） */
+data class TrustedDevice(
+    val id: String,
+    val name: String,
+    val model: String = "",
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+/** 接收端当前待处理的共享请求：pin 非空表示等待发送方输入 PIN；trusted 表示发送方已受信任 */
+data class IncomingPrompt(
+    val payload: SharePayload,
+    val pin: String? = null,
+    val trusted: Boolean = false
+)
+
+/** 发送端提示输入对方设备屏幕上显示的 PIN */
+data class PinPrompt(
+    val peerId: String,
+    val peerName: String,
+    val wrong: Boolean = false
+)
+
 /** 共享文件夹中的文件（通用局域网文件共享模块） */
 data class SharedFile(
     val token: String,

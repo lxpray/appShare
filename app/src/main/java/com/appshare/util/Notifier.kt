@@ -73,7 +73,7 @@ object Notifier {
             .build()
     }
 
-    fun showIncoming(context: Context, payload: SharePayload) {
+    fun showIncoming(context: Context, payload: SharePayload, needPin: Boolean = false) {
         if (!canNotify(context)) return
         val title = if (payload.items.size == 1) {
             payload.items[0].label ?: payload.items[0].name
@@ -87,7 +87,10 @@ object Notifier {
         )
         val n = NotificationCompat.Builder(context, CHANNEL_GENERAL)
             .setSmallIcon(R.drawable.ic_stat_share)
-            .setContentTitle("${payload.fromName} 想向您共享")
+            .setContentTitle(
+                if (needPin) "未知设备 ${payload.fromName} 请求共享（需 PIN 验证）"
+                else "${payload.fromName} 想向您共享"
+            )
             .setContentText(title)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)

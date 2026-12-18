@@ -12,7 +12,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-enum class ShareOutcome { ACCEPTED, REJECTED, FAILED }
+/** 需要发送方输入接收端显示的 PIN 后才能继续 */
+enum class ShareOutcome { ACCEPTED, REJECTED, FAILED, PIN_REQUIRED }
 
 /** 接收端主动取消或发送端中止时抛出，用于中断下载并标记为已取消 */
 class DownloadCancelledException : Exception("传输已取消")
@@ -82,8 +83,8 @@ object ShareClient {
         }
     }
 
-    /** 发送共享请求；阻塞直到对方接受/拒绝、超时或失败 */
-    fun sendShare(peer: Peer, payload: SharePayload): ShareOutcome {
+    /** 发送共享请求；阻塞直到对方接受/拒绝、超时或失败；未知设备时返回 PIN_REQUIRED，需带 pin 重试 */
+    fun sendShare(peer: Peer, payload: SharePayload, pin: String? = null): ShareOutcome {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL("http://${peer.host}:${peer.port}/api/share").openConnection() as HttpURLConnection).apply {
@@ -93,17 +94,23 @@ object ShareClient {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
-            val bytes = Protocol.payloadToJson(payload).toString().toByteArray(Charsets.UTF_8)
+            val json = Protocol.payloadToJson(payload)
+            if (!pin.isNullOrBlank()) json.put("pin", pin)
+            val bytes = json.toString().toByteArray(Charsets.UTF_8)
             conn.setFixedLengthStreamingMode(bytes.size)
             conn.outputStream.use { it.write(bytes) }
             if (conn.responseCode == 200) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
-                val accepted = try {
-                    JSONObject(text).optBoolean("accepted", false)
+                val o = try {
+                    JSONObject(text)
                 } catch (_: Exception) {
-                    false
+                    JSONObject()
                 }
-                if (accepted) ShareOutcome.ACCEPTED else ShareOutcome.REJECTED
+                when {
+                    o.optBoolean("accepted", false) -> ShareOutcome.ACCEPTED
+                    o.optBoolean("pinRequired", false) -> ShareOutcome.PIN_REQUIRED
+                    else -> ShareOutcome.REJECTED
+                }
             } else ShareOutcome.FAILED
         } catch (_: Exception) {
             ShareOutcome.FAILED

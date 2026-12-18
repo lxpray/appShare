@@ -11,16 +11,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -28,6 +33,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,19 +50,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.appshare.install.ObbPrompt
+import com.appshare.model.IncomingPrompt
 import com.appshare.model.OutgoingRequest
 import com.appshare.model.OutgoingStatus
+import com.appshare.model.PinPrompt
 import com.appshare.model.SharePayload
+import com.appshare.model.TrustedDevice
 import com.appshare.util.formatSize
 import com.appshare.util.textPreview
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
-fun IncomingShareDialog(payload: SharePayload, onAccept: () -> Unit, onDecline: () -> Unit) {
+fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onDecline: () -> Unit) {
+    val payload = prompt.payload
+    val pinStage = prompt.pin != null
     Dialog(onDismissRequest = {}) {
         Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth().padding(22.dp)) {
@@ -68,7 +86,7 @@ fun IncomingShareDialog(payload: SharePayload, onAccept: () -> Unit, onDecline: 
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Rounded.SwapHoriz,
+                            if (pinStage) Icons.Rounded.Lock else Icons.Rounded.SwapHoriz,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(24.dp)
@@ -76,7 +94,11 @@ fun IncomingShareDialog(payload: SharePayload, onAccept: () -> Unit, onDecline: 
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("收到共享请求", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (pinStage) "未知设备请求共享" else "收到共享请求",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                         Text(
                             "来自 ${payload.fromName}" + if (payload.fromModel.isBlank()) "" else " · ${payload.fromModel}",
                             fontSize = 11.sp,
@@ -152,37 +174,252 @@ fun IncomingShareDialog(payload: SharePayload, onAccept: () -> Unit, onDecline: 
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    when {
-                        payload.items.any { it.kind == "app" } ->
-                            "同意后将自动接收并安装应用，整个流程无需其他操作。"
-                        payload.items.all { it.kind == "text" } ->
-                            "同意后将接收文本并保存到文件记录，可随时复制。"
-                        payload.items.any { it.kind == "text" } ->
-                            "同意后文件将保存到 下载/appShare，文本会保存到文件记录。"
-                        else -> "同意后将自动接收文件并保存到 下载/appShare。"
-                    },
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 17.sp
-                )
+                if (pinStage) {
+                    Spacer(Modifier.height(14.dp))
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            "PIN 验证码",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                prompt.pin ?: "",
+                                fontSize = 34.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 10.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "请让发送方在手机上输入此 PIN\n验证通过后再由你确认是否接收",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 17.sp
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        buildString {
+                            append(
+                                when {
+                                    payload.items.any { it.kind == "app" } ->
+                                        "同意后将自动接收并安装应用，整个流程无需其他操作。"
+                                    payload.items.all { it.kind == "text" } ->
+                                        "同意后将接收文本并保存到文件记录，可随时复制。"
+                                    payload.items.any { it.kind == "text" } ->
+                                        "同意后文件将保存到 下载/appShare，文本会保存到文件记录。"
+                                    else -> "同意后将自动接收文件并保存到 下载/appShare。"
+                                }
+                            )
+                            if (!prompt.trusted) {
+                                append("\nPIN 验证已通过：选择「信任并接收」后该设备下次共享免 PIN，可随时在共享页「信任设备」中移除。")
+                            }
+                        },
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 17.sp
+                    )
+                }
                 Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = onDecline,
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("拒绝")
+                when {
+                    pinStage -> {
+                        OutlinedButton(
+                            onClick = onDecline,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("拒绝")
+                        }
                     }
-                    Button(
-                        onClick = onAccept,
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("同意并接收", fontWeight = FontWeight.SemiBold)
+                    prompt.trusted -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = onDecline,
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("拒绝")
+                            }
+                            Button(
+                                onClick = { onAccept(false) },
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("同意并接收", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { onAccept(true) },
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("信任并接收", fontWeight = FontWeight.SemiBold)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(
+                                    onClick = onDecline,
+                                    modifier = Modifier.weight(1f).height(46.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("拒绝")
+                                }
+                                OutlinedButton(
+                                    onClick = { onAccept(false) },
+                                    modifier = Modifier.weight(1f).height(46.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("仅本次接收")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PinPromptDialog(prompt: PinPrompt, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("PIN 验证", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        text = {
+            Column {
+                Text(
+                    "${prompt.peerName} 首次向您共享，请输入对方屏幕上显示的 4 位 PIN",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 19.sp
+                )
+                if (prompt.wrong && pin.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "PIN 不正确，请重新输入",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { v -> pin = v.filter { it.isDigit() }.take(4) },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("4 位数字 PIN", fontSize = 14.sp) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    textStyle = LocalTextStyle.current.copy(fontSize = 22.sp, letterSpacing = 8.sp),
+                    visualTransformation = PasswordVisualTransformation()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSubmit(pin) },
+                enabled = pin.length == 4
+            ) { Text("验证") }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("取消") } }
+    )
+}
+
+@Composable
+fun TrustedDevicesDialog(
+    devices: List<TrustedDevice>,
+    onRemove: (TrustedDevice) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxWidth().padding(22.dp)) {
+                Text("信任设备", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "通过 PIN 验证并信任的设备，下次共享无需再输入 PIN",
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(14.dp))
+                if (devices.isEmpty()) {
+                    Text(
+                        "还没有信任设备\n未知设备首次共享时选择「信任并接收」即可加入",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 19.sp,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp)
+                    )
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        devices.sortedByDescending { it.addedAt }.forEach { d ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        d.name,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        buildString {
+                                            if (d.model.isNotBlank()) append("${d.model} · ")
+                                            append("添加于 ${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(d.addedAt))}")
+                                        },
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(onClick = { onRemove(d) }, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "移除 ${d.name}",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("关闭")
                 }
             }
         }

@@ -106,6 +106,8 @@ fun AppRoot() {
     val obbPrompt by InstallCenter.obbPrompt.collectAsState()
     val resumeTick by app.resumeTick.collectAsState()
     val systemShare by engine.systemShare.collectAsState()
+    val pinPrompt by engine.pinPrompt.collectAsState()
+    val trustedDevices by engine.trustedDevices.collectAsState()
     val ips = remember { NetUtils.netInfo().ips }
     val serverPort = engine.serverPort
 
@@ -279,6 +281,8 @@ fun AppRoot() {
                         onAddManualPeer = { addPeerDialog = true },
                         onRefreshNearby = { engine.refreshPeers() },
                         onAddPeerFromQr = { raw -> engine.addPeerFromQr(raw) },
+                        trustedDevices = trustedDevices,
+                        onRemoveTrusted = { engine.removeTrustedDevice(it) },
                         onCancelSessionFile = { sid, token -> engine.cancelSessionFile(sid, token) },
                         onCancelSessionAll = { sid -> engine.cancelSessionAll(sid) }
                     )
@@ -388,14 +392,22 @@ fun AppRoot() {
         SendingDialog(title = batchTitle, items = rel, onDismiss = { batchStart = null })
     }
 
-    incoming?.let { payload ->
+    incoming?.let { prompt ->
         IncomingShareDialog(
-            payload = payload,
-            onAccept = {
-                engine.acceptIncoming()
+            prompt = prompt,
+            onAccept = { trust ->
+                engine.acceptIncoming(trust)
                 tab = 2
             },
             onDecline = { engine.declineIncoming() }
+        )
+    }
+
+    pinPrompt?.let { p ->
+        PinPromptDialog(
+            prompt = p,
+            onSubmit = { pin -> engine.submitPin(pin) },
+            onCancel = { engine.cancelPin() }
         )
     }
 

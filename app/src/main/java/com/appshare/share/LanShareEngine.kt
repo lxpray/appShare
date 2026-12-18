@@ -17,9 +17,11 @@ import com.appshare.install.InstallUi
 import com.appshare.model.APP_PROTO_VERSION
 import com.appshare.model.DEFAULT_HTTP_PORT
 import com.appshare.model.FileTransferState
+import com.appshare.model.IncomingPrompt
 import com.appshare.model.OutgoingRequest
 import com.appshare.model.OutgoingStatus
 import com.appshare.model.Peer
+import com.appshare.model.PinPrompt
 import com.appshare.model.Protocol
 import com.appshare.model.SessionFile
 import com.appshare.model.SessionStatus
@@ -30,6 +32,7 @@ import com.appshare.model.TransferDir
 import com.appshare.model.TransferItem
 import com.appshare.model.TransferSession
 import com.appshare.model.TransferStatus
+import com.appshare.model.TrustedDevice
 import com.appshare.net.DiscoveryService
 import com.appshare.net.DownloadCancelledException
 import com.appshare.net.HttpFileServer
@@ -60,6 +63,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -132,9 +137,56 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     private val _shared = MutableStateFlow<List<SharedFile>>(emptyList())
     val shared: StateFlow<List<SharedFile>> = _shared
 
-    private val _incoming = MutableStateFlow<SharePayload?>(null)
-    val incoming: StateFlow<SharePayload?> = _incoming
+    private val _incoming = MutableStateFlow<IncomingPrompt?>(null)
+    val incoming: StateFlow<IncomingPrompt?> = _incoming
     private val decisions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+    // ---------------- 接收安全：动态 PIN + 信任设备 ----------------
+
+    private val _trusted = MutableStateFlow(prefs.loadTrusted())
+    val trustedDevices: StateFlow<List<TrustedDevice>> = _trusted
+
+    private val _pinPrompt = MutableStateFlow<PinPrompt?>(null)
+    val pinPrompt: StateFlow<PinPrompt?> = _pinPrompt
+    private val pinMutex = Mutex()
+    @Volatile
+    private var pinDeferred: CompletableDeferred<String?>? = null
+
+    private class PinChallenge(
+        val payload: SharePayload,
+        val pin: String,
+        var attempts: Int = 0,
+        val createdAt: Long = System.currentTimeMillis(),
+        var job: Job? = null
+    )
+
+    private val pinChallenges = ConcurrentHashMap<String, PinChallenge>()
+    private val recentlyDeclined = ConcurrentHashMap<String, Long>()
+
+    private fun addTrustedDevice(d: TrustedDevice) {
+        val list = _trusted.value.filterNot { it.id == d.id } + d
+        prefs.saveTrusted(list)
+        _trusted.value = list
+    }
+
+    fun removeTrustedDevice(id: String) {
+        val list = _trusted.value.filterNot { it.id == id }
+        prefs.saveTrusted(list)
+        _trusted.value = list
+        _events.tryEmit("已移除信任设备")
+    }
+
+    private fun challengeKey(p: SharePayload): String = p.fromId.ifBlank { p.fromHost }
+
+    private fun clearChallenge(key: String) {
+        pinChallenges.remove(key)?.job?.cancel()
+    }
+
+    private fun clearChallengesFor(payload: SharePayload) {
+        val key = challengeKey(payload)
+        val ch = pinChallenges[key]
+        if (ch != null && ch.payload.requestId == payload.requestId) clearChallenge(key)
+    }
 
     private val _transfers = MutableStateFlow<List<TransferItem>>(emptyList())
     val transfers: StateFlow<List<TransferItem>> = _transfers
@@ -651,11 +703,19 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         requestId = reqId, fromId = selfId, fromName = selfName, fromModel = selfModel,
                         fromPort = serverPort, fromHost = "", items = items
                     )
-                    val outcome = ShareClient.sendShare(peer, payload)
+                    var pin: String? = null
+                    var outcome: ShareOutcome
+                    while (true) {
+                        outcome = ShareClient.sendShare(peer, payload, pin)
+                        if (outcome != ShareOutcome.PIN_REQUIRED) break
+                        val entered = requestPin(peer, wrong = pin != null)
+                        if (entered == null) break
+                        pin = entered
+                    }
                     val status = when (outcome) {
                         ShareOutcome.ACCEPTED -> OutgoingStatus.ACCEPTED
                         ShareOutcome.REJECTED -> OutgoingStatus.REJECTED
-                        ShareOutcome.FAILED -> OutgoingStatus.FAILED
+                        ShareOutcome.FAILED, ShareOutcome.PIN_REQUIRED -> OutgoingStatus.FAILED
                     }
                     _outgoing.update { list -> list.map { if (it.id == outId) it.copy(status = status) else it } }
                     when (outcome) {
@@ -693,10 +753,50 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                             scheduleRemoveSession(reqId, 2000)
                             runtimes.remove(reqId)
                         }
+                        ShareOutcome.PIN_REQUIRED -> {
+                            // 用户取消了 PIN 输入
+                            _sessions.update { list ->
+                                list.map { s ->
+                                    if (s.id == reqId && s.status == SessionStatus.WAITING)
+                                        s.copy(status = SessionStatus.REJECTED, message = "已取消 PIN 验证") else s
+                                }
+                            }
+                            scheduleRemoveSession(reqId, 2000)
+                            runtimes.remove(reqId)
+                        }
                     }
                 }
             }
         }
+    }
+
+    /** 发送端：请求用户输入对方屏幕上显示的 PIN（阻塞当前发送协程直到提交/取消/超时） */
+    private suspend fun requestPin(peer: Peer, wrong: Boolean): String? = pinMutex.withLock {
+        val d = CompletableDeferred<String?>()
+        pinDeferred = d
+        _pinPrompt.value = PinPrompt(peer.id, peer.name, wrong)
+        try {
+            withTimeoutOrNull(120_000L) { d.await() }
+        } finally {
+            if (pinDeferred === d) pinDeferred = null
+            if (_pinPrompt.value?.peerId == peer.id) _pinPrompt.value = null
+        }
+    }
+
+    fun submitPin(pin: String) {
+        val p = pin.trim()
+        if (p.isEmpty()) return
+        val d = pinDeferred ?: return
+        pinDeferred = null
+        _pinPrompt.value = null
+        d.complete(p)
+    }
+
+    fun cancelPin() {
+        val d = pinDeferred ?: return
+        pinDeferred = null
+        _pinPrompt.value = null
+        d.complete(null)
     }
 
     fun addManualPeer(host: String, port: Int) {
@@ -1023,11 +1123,12 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     /** 处理对端发来的取消通知：更新本机会话/记录状态，并让正在进行的下载或等待确认立即中断 */
     private fun applyRemoteCancel(sid: String, token: String?, all: Boolean) {
         val pending = _incoming.value
-        if (pending != null && pending.requestId == sid) {
+        if (pending != null && pending.payload.requestId == sid) {
             if (all || token == null) {
                 _incoming.value = null
                 Notifier.cancelIncoming(context)
-                decisions.remove(pending.requestId)?.complete(false)
+                clearChallengesFor(pending.payload)
+                decisions.remove(pending.payload.requestId)?.complete(false)
             }
             return
         }
@@ -1069,6 +1170,67 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         }
     }
 
+    private fun jsonResponse(obj: JSONObject): HttpResponse =
+        HttpResponse(body = obj.toString().toByteArray(Charsets.UTF_8))
+
+    /**
+     * 未知设备（不在信任列表）的 PIN 校验：
+     * - 未带 PIN：生成 4 位动态 PIN 并弹窗展示，立即返回 pinRequired（等待发送方输入后重试）
+     * - 带 PIN：校验通过返回 null，由 handleShare 继续进入确认流程；错误/过期/次数过多直接返回响应
+     */
+    private fun handleUnknownShare(payload: SharePayload, pin: String?): HttpResponse? {
+        val key = challengeKey(payload)
+        val existing = pinChallenges[key]?.takeIf {
+            System.currentTimeMillis() - it.createdAt < 180_000L
+        }
+        if (pin == null) {
+            clearChallenge(key)
+            val code = (1000..9999).random().toString()
+            val challenge = PinChallenge(payload, code)
+            pinChallenges[key] = challenge
+            _incoming.value = IncomingPrompt(payload, pin = code, trusted = false)
+            Notifier.showIncoming(context, payload, needPin = true)
+            challenge.job = scope.launch {
+                delay(180_000)
+                if (pinChallenges[key] === challenge) {
+                    pinChallenges.remove(key)
+                    val cur = _incoming.value
+                    if (cur?.payload?.requestId == payload.requestId && cur.pin != null) {
+                        _incoming.value = null
+                        Notifier.cancelIncoming(context)
+                    }
+                }
+            }
+            return jsonResponse(JSONObject().put("accepted", false).put("pinRequired", true))
+        }
+        if (existing == null) {
+            // 挑战不存在或已过期：重新发放 PIN（但若接收方刚拒绝过，则直接拒绝）
+            val declinedAt = recentlyDeclined[key]
+            if (declinedAt != null && System.currentTimeMillis() - declinedAt < 60_000L) {
+                recentlyDeclined.remove(key)
+                return jsonResponse(JSONObject().put("accepted", false).put("pinRequired", false).put("reason", "declined"))
+            }
+            return handleUnknownShare(payload, null)
+        }
+        if (existing.pin != pin) {
+            existing.attempts++
+            if (existing.attempts >= 3) {
+                clearChallenge(key)
+                val cur = _incoming.value
+                if (cur?.payload?.requestId == existing.payload.requestId && cur.pin != null) {
+                    _incoming.value = null
+                    Notifier.cancelIncoming(context)
+                }
+                _events.tryEmit("${payload.fromName} PIN 验证失败次数过多，已拒绝")
+                return jsonResponse(JSONObject().put("accepted", false).put("pinRequired", false).put("reason", "too many attempts"))
+            }
+            return jsonResponse(JSONObject().put("accepted", false).put("pinRequired", true).put("pinError", true))
+        }
+        // PIN 正确：进入确认阶段（由用户选择 仅本次接收 / 信任并接收 / 拒绝）
+        _incoming.value = IncomingPrompt(payload, pin = null, trusted = false)
+        return null
+    }
+
     private fun handleShare(req: HttpRequest): HttpResponse {
         val json = try {
             JSONObject(String(req.body, Charsets.UTF_8))
@@ -1077,35 +1239,55 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         }
         val payload = json?.let { Protocol.payloadFromJson(it, req.remoteHost) }
             ?: return HttpResponse(code = 400, body = "{\"accepted\":false,\"reason\":\"bad request\"}".toByteArray())
+        val pin = json.optString("pin").takeIf { it.isNotBlank() }
+        val wasTrusted = payload.fromId.isNotBlank() && prefs.isTrustedId(payload.fromId)
+
+        if (!wasTrusted) {
+            val resp = handleUnknownShare(payload, pin)
+            if (resp != null) return resp
+        }
 
         val accepted = runBlocking {
             withTimeoutOrNull(120_000L) {
                 val deferred = CompletableDeferred<Boolean>()
                 decisions[payload.requestId] = deferred
-                _incoming.value = payload
-                Notifier.showIncoming(context, payload)
+                if (wasTrusted) {
+                    _incoming.value = IncomingPrompt(payload, pin = null, trusted = true)
+                    Notifier.showIncoming(context, payload)
+                }
                 deferred.await()
             } ?: false
         }
-        if (_incoming.value?.requestId == payload.requestId) _incoming.value = null
+        val cur = _incoming.value
+        if (cur?.payload?.requestId == payload.requestId) _incoming.value = null
+        clearChallengesFor(payload)
         decisions.remove(payload.requestId)
         Notifier.cancelIncoming(context)
-        val body = JSONObject().put("accepted", accepted).toString().toByteArray(Charsets.UTF_8)
-        return HttpResponse(body = body)
+        return jsonResponse(JSONObject().put("accepted", accepted))
     }
 
-    fun acceptIncoming() {
-        val payload = _incoming.value ?: return
+    /** 接收方同意共享；trust=true 时把该设备加入信任列表（下次免 PIN） */
+    fun acceptIncoming(trust: Boolean = false) {
+        val prompt = _incoming.value ?: return
+        if (prompt.pin != null) return // PIN 尚未验证，不能直接接受
+        val payload = prompt.payload
         _incoming.value = null
         Notifier.cancelIncoming(context)
+        clearChallengesFor(payload)
+        if (trust && payload.fromId.isNotBlank() && !prefs.isTrustedId(payload.fromId)) {
+            addTrustedDevice(TrustedDevice(payload.fromId, payload.fromName, payload.fromModel))
+        }
         decisions.remove(payload.requestId)?.complete(true)
         scope.launch { receive(payload) }
     }
 
     fun declineIncoming() {
-        val payload = _incoming.value ?: return
+        val prompt = _incoming.value ?: return
+        val payload = prompt.payload
         _incoming.value = null
         Notifier.cancelIncoming(context)
+        if (prompt.pin != null) recentlyDeclined[challengeKey(payload)] = System.currentTimeMillis()
+        clearChallengesFor(payload)
         decisions.remove(payload.requestId)?.complete(false)
     }
 
