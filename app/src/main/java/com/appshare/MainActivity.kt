@@ -3,6 +3,7 @@ package com.appshare
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -13,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.appshare.service.ShareService
 import com.appshare.ui.AppRoot
 import com.appshare.ui.AppShareTheme
+import com.appshare.util.queryDisplayName
 
 class MainActivity : ComponentActivity() {
     private val notifPermissionLauncher =
@@ -22,6 +24,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         startShareService()
+        handleSystemShareIntent(intent)
         setContent {
             AppShareTheme {
                 AppRoot()
@@ -34,6 +37,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSystemShareIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         App.foreground = true
@@ -44,6 +53,38 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         App.foreground = false
     }
+
+    /** 接收其他 App 通过系统分享菜单（ACTION_SEND / ACTION_SEND_MULTIPLE）传来的文件或文本 */
+    private fun handleSystemShareIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        val uris: List<Uri> = if (action == Intent.ACTION_SEND) {
+            streamUri(intent)?.let { listOf(it) } ?: emptyList()
+        } else {
+            streamUris(intent)
+        }
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        if (uris.isEmpty() && text.isNullOrBlank()) return
+        val names = uris.map { queryDisplayName(this, it)?.takeIf { n -> n.isNotBlank() } ?: "文件" }
+        (application as App).engine.queueSystemShare(uris, names, text)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun streamUri(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+    @Suppress("DEPRECATION")
+    private fun streamUris(intent: Intent): List<Uri> =
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+        }
 
     private fun startShareService() {
         try {

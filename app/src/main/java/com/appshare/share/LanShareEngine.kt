@@ -69,6 +69,15 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** 从系统分享菜单（ACTION_SEND / ACTION_SEND_MULTIPLE）进入 appShare 的待发送内容 */
+data class SystemShareRequest(
+    val id: Long,
+    val uris: List<Uri>,
+    val names: List<String>,
+    val text: String?,
+    val title: String
+)
+
 /**
  * 局域网共享引擎：
  * - UDP 发现附近设备
@@ -133,6 +142,9 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 32)
     val events: SharedFlow<String> = _events
+
+    private val _systemShare = MutableStateFlow<SystemShareRequest?>(null)
+    val systemShare: StateFlow<SystemShareRequest?> = _systemShare
 
     // ---------------- 传输会话（发送/接收双方的传输中卡片与取消） ----------------
 
@@ -329,6 +341,58 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             val files = importSharedUris(uris)
             if (files.isEmpty()) return@launch
             val items = files.map { ShareItem(it.token, it.name, it.size, "file") }
+            val title = if (items.size == 1) items[0].name else "${items.size} 个文件"
+            shareItems(items, title, peerIds)
+        }
+    }
+
+    // ---------------- 系统分享入口（其他应用 → appShare） ----------------
+
+    /** 记录其他 App 分享进来的文件/文本，等待用户在 App 里选择目标设备 */
+    fun queueSystemShare(uris: List<Uri>, names: List<String>, text: String?) {
+        val t = text?.trim()?.takeIf { it.isNotEmpty() }
+        if (uris.isEmpty() && t == null) return
+        val title = when {
+            uris.size > 1 -> "${uris.size} 个文件"
+            uris.size == 1 -> names.firstOrNull()?.takeIf { it.isNotBlank() } ?: "文件"
+            else -> "文本"
+        }
+        _systemShare.value = SystemShareRequest(System.currentTimeMillis(), uris, names, t, title)
+    }
+
+    fun dismissSystemShare() {
+        _systemShare.value = null
+    }
+
+    /** 把系统分享进来的文件/文本发送给选中的设备（文件会进入共享列表） */
+    fun sendSystemShare(peerIds: List<String>) {
+        val req = _systemShare.value ?: return
+        _systemShare.value = null
+        if (peerIds.isEmpty()) return
+        scope.launch {
+            val items = ArrayList<ShareItem>()
+            if (req.uris.isNotEmpty()) {
+                val shared = importSharedUris(req.uris)
+                shared.forEach { items.add(ShareItem(it.token, it.name, it.size, "file")) }
+            }
+            val t = req.text
+            if (!t.isNullOrBlank()) {
+                try {
+                    val f = uniqueFile(sharedDir, "文本_${System.currentTimeMillis()}.txt")
+                    f.writeText(t, Charsets.UTF_8)
+                    if (f.length() > 0) {
+                        val token = UUID.randomUUID().toString()
+                        registry[token] = FileEntry(token, f, f.name, f.length(), "file", null, null, null, persistent = true)
+                        refreshShared()
+                        items.add(ShareItem(token, f.name, f.length(), "file"))
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            if (items.isEmpty()) {
+                _events.tryEmit("没有可分享的内容")
+                return@launch
+            }
             val title = if (items.size == 1) items[0].name else "${items.size} 个文件"
             shareItems(items, title, peerIds)
         }

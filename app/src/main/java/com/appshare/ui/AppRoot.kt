@@ -103,8 +103,13 @@ fun AppRoot() {
     val installUi by InstallCenter.ui.collectAsState()
     val obbPrompt by InstallCenter.obbPrompt.collectAsState()
     val resumeTick by app.resumeTick.collectAsState()
+    val systemShare by engine.systemShare.collectAsState()
     val ips = remember { NetUtils.netInfo().ips }
     val serverPort = engine.serverPort
+
+    LaunchedEffect(systemShare?.id) {
+        if (systemShare != null) tab = 1
+    }
 
     LaunchedEffect(Unit) {
         if (apps == null) apps = InstalledApps.load(context)
@@ -341,6 +346,27 @@ fun AppRoot() {
                 } else {
                     engine.shareFiles(req.files, ids)
                 }
+            }
+        )
+    }
+
+    systemShare?.let { req ->
+        PeerPickerSheet(
+            title = "分享到附近设备",
+            subtitle = if (req.uris.isNotEmpty()) {
+                req.title.let { if (it.length > 42) it.take(42) + "…" else it }
+            } else {
+                "文本 · " + req.text.orEmpty().replace("\n", " ").take(30)
+            },
+            peers = peers,
+            checkPeer = { PeerCompat(CompatLevel.OK) },
+            onDismiss = { engine.dismissSystemShare() },
+            onAddManual = { addPeerDialog = true },
+            onRefresh = { engine.refreshPeers() },
+            onSend = { ids ->
+                batchStart = System.currentTimeMillis()
+                batchTitle = "分享 · ${req.title}"
+                engine.sendSystemShare(ids)
             }
         )
     }
