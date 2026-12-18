@@ -14,13 +14,21 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.appshare.MainActivity
 import com.appshare.R
+import com.appshare.model.FileTransferState
+import com.appshare.model.SessionStatus
 import com.appshare.model.SharePayload
+import com.appshare.model.TransferDir
+import com.appshare.model.TransferSession
+import com.appshare.service.TransferActionReceiver
 
 object Notifier {
     private const val CHANNEL_SERVICE = "share_service"
     private const val CHANNEL_GENERAL = "general"
+    private const val CHANNEL_TRANSFER = "transfer"
     const val SERVICE_NOTIFICATION_ID = 1001
     private const val INCOMING_ID = 1002
+    private const val TRANSFER_ID = 1003
+    const val ACTION_CANCEL_ALL_TRANSFERS = "com.appshare.action.CANCEL_ALL_TRANSFERS"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
@@ -34,6 +42,13 @@ object Notifier {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_GENERAL, "共享与安装", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "收到共享请求、安装结果通知"
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_TRANSFER, "传输进度", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "文件传输进度与取消操作"
+                    setShowBadge(false)
+                    setSound(null, null)
                 }
             )
         }
@@ -87,6 +102,82 @@ object Notifier {
     fun cancelIncoming(context: Context) {
         try {
             NotificationManagerCompat.from(context).cancel(INCOMING_ID)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 根据进行中的传输会话刷新通知栏进度；无活动会话时移除通知 */
+    fun updateTransferNotification(context: Context, sessions: List<TransferSession>) {
+        if (!canNotify(context)) return
+        val nm = NotificationManagerCompat.from(context)
+        val active = sessions.filter {
+            it.status == SessionStatus.WAITING || it.status == SessionStatus.TRANSFERRING
+        }
+        if (active.isEmpty()) {
+            try {
+                nm.cancel(TRANSFER_ID)
+            } catch (_: Exception) {
+            }
+            return
+        }
+        var total = 0L
+        var done = 0L
+        var transferring = false
+        active.forEach { s ->
+            if (s.status == SessionStatus.TRANSFERRING) transferring = true
+            s.files.forEach { f ->
+                total += f.size.coerceAtLeast(0L)
+                done += if (f.state == FileTransferState.DONE) f.size.coerceAtLeast(0L)
+                else f.bytes.coerceIn(0L, maxOf(f.size, 0L))
+                if (f.state == FileTransferState.TRANSFERRING) transferring = true
+            }
+        }
+        val pct = if (total > 0) ((done * 100) / total).toInt().coerceIn(0, 100) else 0
+        val single = active.singleOrNull()
+        val title = when {
+            single == null -> "${active.size} 个传输进行中"
+            single.dir == TransferDir.OUTGOING -> "正在发送给 ${single.peerName}"
+            else -> "正在接收来自 ${single.peerName} 的文件"
+        }
+        val text = when {
+            single == null -> "已完成 $pct% · ${formatSize(done)} / ${formatSize(total)}"
+            single.status == SessionStatus.WAITING -> "${single.title} · 等待对方确认…"
+            else -> buildString {
+                append(single.title)
+                if (single.files.size > 1) {
+                    append(" · ${single.files.count { it.state == FileTransferState.DONE }}/${single.files.size}")
+                }
+                append(" · $pct%")
+                if (total > 0) append(" · ${formatSize(done)} / ${formatSize(total)}")
+            }
+        }
+        val pi = PendingIntent.getActivity(
+            context, 102,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val cancelPi = PendingIntent.getBroadcast(
+            context, 103,
+            Intent(context, TransferActionReceiver::class.java).setAction(ACTION_CANCEL_ALL_TRANSFERS),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_TRANSFER)
+            .setSmallIcon(R.drawable.ic_stat_share)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pi)
+            .addAction(0, "全部取消", cancelPi)
+        if (total > 0 && transferring) {
+            builder.setProgress(100, pct, false)
+        } else {
+            builder.setProgress(0, 0, true)
+        }
+        try {
+            nm.notify(TRANSFER_ID, builder.build())
         } catch (_: Exception) {
         }
     }

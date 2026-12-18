@@ -340,6 +340,28 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         serverPort = srv.start(DEFAULT_HTTP_PORT)
         server = srv
         discovery.start()
+        scope.launch {
+            _sessions.collect { list ->
+                val active = list.any { it.status == SessionStatus.WAITING || it.status == SessionStatus.TRANSFERRING }
+                val now = System.currentTimeMillis()
+                if (active && now - lastTransferNotifyAt < 300) return@collect
+                lastTransferNotifyAt = now
+                try {
+                    Notifier.updateTransferNotification(context, list)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private var lastTransferNotifyAt = 0L
+
+    /** 取消当前所有进行中的传输会话（通知栏「全部取消」/ App 内统一取消） */
+    fun cancelAllActiveSessions() {
+        val active = _sessions.value.filter {
+            it.status == SessionStatus.WAITING || it.status == SessionStatus.TRANSFERRING
+        }
+        active.forEach { cancelSessionAll(it.id) }
     }
 
     /** 部分路由/省电策略会过滤 UDP 广播包，持有 MulticastLock 提升发现成功率 */

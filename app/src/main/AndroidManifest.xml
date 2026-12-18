@@ -64,5 +64,9 @@
         <receiver
             android:name=".install.InstallResultReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".service.TransferActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>
