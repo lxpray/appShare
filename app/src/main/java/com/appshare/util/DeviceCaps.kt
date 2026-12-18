@@ -1,5 +1,7 @@
 package com.appshare.util
 
+
+import com.appshare.I18n
 import android.content.Context
 import android.os.Build
 import android.os.StatFs
@@ -34,7 +36,7 @@ object DeviceCaps {
 
     /** 主架构简写，优先 64 位 */
     fun abiShort(abis: List<String>): String {
-        if (abis.isEmpty()) return "未知架构"
+        if (abis.isEmpty()) return I18n.t("未知架构")
         return abis.firstOrNull { it.contains("64") } ?: abis.first()
     }
 
@@ -50,6 +52,6 @@ object DeviceCaps {
         34 -> "14"
         35 -> "15"
         36 -> "16"
-        else -> if (sdk <= 0) "未知" else sdk.toString()
+        else -> if (sdk <= 0) I18n.t("未知") else sdk.toString()
     }
 }

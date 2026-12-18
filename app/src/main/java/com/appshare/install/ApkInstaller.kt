@@ -1,5 +1,7 @@
 package com.appshare.install
 
+
+import com.appshare.I18n
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -33,26 +35,26 @@ object ApkInstaller {
     suspend fun install(context: Context, file: File): InstallResult {
         val name = file.name
         if (!canInstall(context)) {
-            return InstallResult(false, "未开启「安装未知应用」权限")
+            return InstallResult(false, I18n.t("未开启「安装未知应用」权限"))
         }
         if (!file.exists() || file.length() == 0L) {
-            return InstallResult(false, "安装包不存在或为空")
+            return InstallResult(false, I18n.t("安装包不存在或为空"))
         }
-        InstallCenter.setUi(InstallUi.Busy("正在解析安装包…", name))
+        InstallCenter.setUi(InstallUi.Busy(I18n.t("正在解析安装包…"), name))
         val workDir = File(context.cacheDir, "install/${System.currentTimeMillis()}")
         val prepared: Prepared = try {
             withContext(Dispatchers.IO) { prepare(file, workDir) }
         } catch (e: Exception) {
-            return InstallResult(false, "解析安装包失败：${e.message}")
+            return InstallResult(false, I18n.t("解析安装包失败：%s", e.message))
         }
         val apks = prepared.apks
-        if (apks.isEmpty()) return InstallResult(false, "安装包内没有 APK 文件")
+        if (apks.isEmpty()) return InstallResult(false, I18n.t("安装包内没有 APK 文件"))
 
         // ---- OBB 处理：先询问用户 ----
         var obbChoice = ObbChoice.APK_ONLY
         var obbBlockedByAccess = false
         if (prepared.obbs.isNotEmpty()) {
-            InstallCenter.setUi(InstallUi.Busy("等待选择 OBB 处理方式…", name))
+            InstallCenter.setUi(InstallUi.Busy(I18n.t("等待选择 OBB 处理方式…"), name))
             val prompt = ObbPrompt(
                 fileName = name,
                 appLabel = resolveAppLabel(context, apks.firstOrNull()),
@@ -62,7 +64,7 @@ object ApkInstaller {
             )
             obbChoice = InstallCenter.askObb(prompt)
             if (obbChoice == ObbChoice.CANCEL) {
-                return InstallResult(false, "已取消安装")
+                return InstallResult(false, I18n.t("已取消安装"))
             }
             if (obbChoice == ObbChoice.WITH_OBB && !ObbInstaller.hasAccess(context)) {
                 obbChoice = ObbChoice.APK_ONLY
@@ -91,7 +93,7 @@ object ApkInstaller {
                         }
                     }
                 }
-                InstallCenter.setUi(InstallUi.Busy("等待系统确认…", name))
+                InstallCenter.setUi(InstallUi.Busy(I18n.t("等待系统确认…"), name))
                 val tag = InstallCenter.newTag()
                 val deferred = InstallCenter.register(tag)
                 val callback = Intent(context, InstallResultReceiver::class.java)
@@ -105,7 +107,7 @@ object ApkInstaller {
                 val result = withTimeoutOrNull(6 * 60 * 1000L) { deferred.await() }
                 if (result == null) {
                     InstallCenter.remove(tag)
-                    InstallResult(false, "等待安装确认超时")
+                    InstallResult(false, I18n.t("等待安装确认超时"))
                 } else {
                     val (status, msg, _) = result
                     if (status == PackageInstaller.STATUS_SUCCESS) {
@@ -127,7 +129,7 @@ object ApkInstaller {
                 } catch (_: Exception) {
                 }
             }
-            InstallResult(false, e.message ?: "安装失败")
+            InstallResult(false, e.message ?: I18n.t("安装失败"))
         }
     }
 
@@ -140,25 +142,25 @@ object ApkInstaller {
         choice: ObbChoice,
         blockedByAccess: Boolean
     ): InstallResult {
-        if (obbs.isEmpty()) return InstallResult(true, "安装成功")
+        if (obbs.isEmpty()) return InstallResult(true, I18n.t("安装成功"))
         if (choice == ObbChoice.WITH_OBB) {
-            InstallCenter.setUi(InstallUi.Busy("正在写入 OBB 数据 0%", name))
+            InstallCenter.setUi(InstallUi.Busy(I18n.t("正在写入 OBB 数据 0%"), name))
             val res = ObbInstaller.install(context, container, obbs) { copied, total ->
                 val pct = if (total > 0) ((copied * 100) / total).toInt().coerceIn(0, 100) else 0
-                InstallCenter.setUi(InstallUi.Busy("正在写入 OBB 数据 $pct%", name))
+                InstallCenter.setUi(InstallUi.Busy(I18n.t("正在写入 OBB 数据 %s%%", pct), name))
             }
             return if (res.success) {
-                InstallResult(true, "安装成功，${res.message}")
+                InstallResult(true, I18n.t("安装成功，%s", res.message))
             } else {
-                InstallResult(false, "APK 已安装，但 OBB 写入失败：${res.message}")
+                InstallResult(false, I18n.t("APK 已安装，但 OBB 写入失败：%s", res.message))
             }
         }
         val note = if (blockedByAccess) {
-            "（未授予所有文件访问权限，OBB 未写入，应用可能无法正常运行）"
+            I18n.t("（未授予所有文件访问权限，OBB 未写入，应用可能无法正常运行）")
         } else {
-            "（仅安装 APK，未写入 OBB 数据，应用可能无法正常运行）"
+            I18n.t("（仅安装 APK，未写入 OBB 数据，应用可能无法正常运行）")
         }
-        return InstallResult(true, "安装成功$note")
+        return InstallResult(true, I18n.t("安装成功%s", note))
     }
 
     /** 把安装包准备好：单 apk 直接用；zip 类容器解出全部 .apk 并按 base 优先排序，同时收集 OBB 条目 */
@@ -237,13 +239,13 @@ object ApkInstaller {
     }
 
     private fun statusText(status: Int): String = when (status) {
-        PackageInstaller.STATUS_FAILURE_BLOCKED -> "安装被系统阻止"
-        PackageInstaller.STATUS_FAILURE_ABORTED -> "安装被取消"
-        PackageInstaller.STATUS_FAILURE_INVALID -> "安装包无效"
-        PackageInstaller.STATUS_FAILURE_CONFLICT -> "与已安装版本冲突（签名不一致或版本更低）"
-        PackageInstaller.STATUS_FAILURE_STORAGE -> "存储空间不足"
-        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "与当前系统不兼容"
-        PackageInstaller.STATUS_FAILURE_TIMEOUT -> "安装超时"
-        else -> "安装失败（$status）"
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> I18n.t("安装被系统阻止")
+        PackageInstaller.STATUS_FAILURE_ABORTED -> I18n.t("安装被取消")
+        PackageInstaller.STATUS_FAILURE_INVALID -> I18n.t("安装包无效")
+        PackageInstaller.STATUS_FAILURE_CONFLICT -> I18n.t("与已安装版本冲突（签名不一致或版本更低）")
+        PackageInstaller.STATUS_FAILURE_STORAGE -> I18n.t("存储空间不足")
+        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> I18n.t("与当前系统不兼容")
+        PackageInstaller.STATUS_FAILURE_TIMEOUT -> I18n.t("安装超时")
+        else -> I18n.t("安装失败（%s）", status)
     }
 }

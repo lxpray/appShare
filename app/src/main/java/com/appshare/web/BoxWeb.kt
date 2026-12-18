@@ -1,19 +1,20 @@
 package com.appshare.web
 
-/** 浏览器访问 /box 时的「取件码取件」页面（无外部依赖） */
+/** 浏览器访问 /box 时的「取件码取件」页面（无外部依赖，按浏览器语言显示中文或英文） */
 object BoxWeb {
-    fun html(deviceName: String): String {
+    fun html(deviceName: String, en: Boolean = false): String {
         val safeName = deviceName
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
+        fun t(zh: String, e: String): String = if (en) e else zh
         return """<!doctype html>
-<html lang="zh-CN">
+<html lang="${if (en) "en" else "zh-CN"}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>appShare 取件箱</title>
+<title>${t("appShare 取件箱", "appShare Pickup")}</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f5f6fa;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
@@ -56,19 +57,19 @@ button:disabled{opacity:.55;cursor:default}
   <div class="wrap brand">
     <div class="logo">&#8635;</div>
     <div>
-      <h1>appShare 分享箱取件</h1>
-      <div class="sub">设备：$safeName · 输入手机分享箱的 6 位取件码即可下载</div>
+      <h1>${t("appShare 分享箱取件", "appShare Share Box")}</h1>
+      <div class="sub">${t("设备：", "Device: ")}$safeName · ${t("输入手机分享箱的 6 位取件码即可下载", "Enter the 6-digit pickup code to download")}</div>
     </div>
   </div>
 </header>
 <main>
   <section class="card" id="inputCard">
-    <h2>输入取件码</h2>
+    <h2>${t("输入取件码", "Enter pickup code")}</h2>
     <div class="code-row">
-      <input id="codeInput" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="6 位数字取件码">
-      <button class="primary" id="openBtn" type="button">取件</button>
+      <input id="codeInput" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="${t("6 位数字取件码", "6-digit pickup code")}">
+      <button class="primary" id="openBtn" type="button">${t("取件", "Open")}</button>
     </div>
-    <div id="inputMsg" class="msg">请向分享方索取分享箱取件码（在对方手机 appShare「共享 → 分享箱」中查看）</div>
+    <div id="inputMsg" class="msg">${t("请向分享方索取分享箱取件码（在对方手机 appShare「共享 → 分享箱」中查看）", "Ask the sender for the pickup code (shown in appShare under Share → Share box)")}</div>
   </section>
   <section class="card hidden" id="boxCard">
     <div class="box-head">
@@ -82,10 +83,12 @@ button:disabled{opacity:.55;cursor:default}
     <div class="tip" id="boxTip"></div>
     <div class="msg" id="boxMsg"></div>
   </section>
-  <div class="foot">appShare · 数据只在局域网内传输，不经过外网服务器</div>
+  <div class="foot">${t("appShare · 数据只在局域网内传输，不经过外网服务器", "appShare · Data travels only over your local network, never through an external server")}</div>
 </main>
 <script>
 (function(){
+  var EN=${if (en) "true" else "false"};
+  function T(zh,eng){return EN?eng:zh;}
   var codeInput=document.getElementById('codeInput');
   var openBtn=document.getElementById('openBtn');
   var inputMsg=document.getElementById('inputMsg');
@@ -102,14 +105,14 @@ button:disabled{opacity:.55;cursor:default}
     return (n/1073741824).toFixed(2)+' GB';
   }
   function remainText(ms){
-    if(ms<0)return '永久有效（直到分享方手动停止）';
+    if(ms<0)return T('永久有效（直到分享方手动停止）','Never expires (until the sender stops sharing)');
     var s=Math.floor(ms/1000);
-    if(s<=0)return '已过期';
-    if(s<60)return '剩余 '+s+' 秒';
+    if(s<=0)return T('已过期','Expired');
+    if(s<60)return T('剩余 ','')+s+T(' 秒',' s left');
     var m=Math.floor(s/60);
-    if(m<60)return '剩余 '+m+' 分钟';
+    if(m<60)return T('剩余 ','')+m+T(' 分钟',' min left');
     var h=Math.floor(m/60);
-    return '剩余 '+h+' 小时 '+(m%60)+' 分钟';
+    return T('剩余 ','')+h+T(' 小时 ',' h ')+(m%60)+T(' 分钟',' min left');
   }
   function setInputMsg(t,cls){
     inputMsg.textContent=t;
@@ -118,18 +121,18 @@ button:disabled{opacity:.55;cursor:default}
   function openBox(code, silent){
     code=(code||'').trim();
     if(!/^\d{6}$/.test(code)){
-      setInputMsg('请输入 6 位数字取件码','err');
+      setInputMsg(T('请输入 6 位数字取件码','Enter a 6-digit pickup code'),'err');
       return;
     }
     openBtn.disabled=true;
-    if(!silent)setInputMsg('正在验证取件码…','');
+    if(!silent)setInputMsg(T('正在验证取件码…','Checking code…'),'');
     fetch('/api/box/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:code})})
       .then(function(r){return r.json();})
       .then(function(r){
         openBtn.disabled=false;
         if(!r.ok){
           boxCard.classList.add('hidden');
-          setInputMsg(r.message||'取件码无效','err');
+          setInputMsg(r.message||T('取件码无效','Invalid pickup code'),'err');
           return;
         }
         currentCode=r.code||code;
@@ -139,19 +142,19 @@ button:disabled{opacity:.55;cursor:default}
       })
       .catch(function(){
         openBtn.disabled=false;
-        setInputMsg('连接手机失败，请确认与手机在同一个 Wi-Fi 且 appShare 正在运行','err');
+        setInputMsg(T('连接手机失败，请确认与手机在同一个 Wi-Fi 且 appShare 正在运行','Cannot reach the phone. Make sure you are on the same Wi-Fi and appShare is running.'),'err');
       });
   }
   function renderBox(r){
     boxCard.classList.remove('hidden');
-    document.getElementById('boxTitle').textContent=r.title||'分享箱';
+    document.getElementById('boxTitle').textContent=r.title||T('分享箱','Share box');
     document.getElementById('boxCode').textContent=(r.code||'').replace(/(\d{3})(\d{3})/,'$1 $2');
-    var meta='来自 '+r.device+' · '+remainText(r.remainingMs);
+    var meta=T('来自 ','From ')+r.device+' · '+remainText(r.remainingMs);
     document.getElementById('boxMeta').textContent=meta;
     fileList.innerHTML='';
     var files=r.files||[];
     if(files.length===0){
-      boxMsg.textContent='分享箱里没有可下载的文件';
+      boxMsg.textContent=T('分享箱里没有可下载的文件','No files available in this share box');
       boxMsg.className='msg err';
     }else{
       boxMsg.textContent='';
@@ -165,11 +168,11 @@ button:disabled{opacity:.55;cursor:default}
       var sz=document.createElement('div');sz.className='size';sz.textContent=fmt(f.size||0);
       metaEl.appendChild(nm);metaEl.appendChild(sz);
       row.appendChild(ico);row.appendChild(metaEl);
-      if(f.downloaded){
-        var used=document.createElement('span');used.className='dl used';used.textContent='已取走';
+      if(f.downloaded&&singleUse){
+        var used=document.createElement('span');used.className='dl used';used.textContent=T('已取走','Taken');
         row.appendChild(used);
       }else{
-        var a=document.createElement('a');a.className='dl';a.textContent='下载';
+        var a=document.createElement('a');a.className='dl';a.textContent=T('下载','Download');
         a.href='/api/box/file/'+encodeURIComponent(f.token)+'?code='+encodeURIComponent(currentCode);
         a.setAttribute('download',f.name||'download');
         a.onclick=function(){
@@ -183,9 +186,9 @@ button:disabled{opacity:.55;cursor:default}
     });
     var tip='';
     if(singleUse){
-      tip='这是一次性取件箱：每个文件只能下载一次，全部取完后取件码会自动失效。下载后页面会自动刷新状态。';
+      tip=T('这是一次性取件箱：每个文件只能下载一次，全部取完后取件码会自动失效。下载后页面会自动刷新状态。','One-time pickup: each file can be downloaded only once. The code becomes invalid after all files are taken. The page refreshes automatically after download.');
     }else{
-      tip='在有效期内可重复下载；分享方手动停止或过期后取件码失效。';
+      tip=T('在有效期内可重复下载；分享方手动停止或过期后取件码失效。','You can download again while the box is valid. The code stops working when the sender stops sharing or the box expires.');
     }
     document.getElementById('boxTip').textContent=tip;
   }

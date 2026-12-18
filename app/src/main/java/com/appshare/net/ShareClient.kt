@@ -1,5 +1,7 @@
 package com.appshare.net
 
+
+import com.appshare.I18n
 import com.appshare.model.Peer
 import com.appshare.model.Protocol
 import com.appshare.model.RemoteAppInfo
@@ -17,7 +19,7 @@ import java.net.URLEncoder
 enum class ShareOutcome { ACCEPTED, REJECTED, FAILED, PIN_REQUIRED }
 
 /** 接收端主动取消或发送端中止时抛出，用于中断下载并标记为已取消 */
-class DownloadCancelledException : Exception("传输已取消")
+class DownloadCancelledException : Exception(I18n.t("传输已取消"))
 
 data class PingResult(
     val id: String,
@@ -41,7 +43,7 @@ object ShareClient {
                 val o = JSONObject(text)
                 PingResult(
                     id = o.optString("id"),
-                    name = o.optString("name", "设备"),
+                    name = o.optString("name", I18n.t("设备")),
                     model = o.optString("model", ""),
                     caps = Protocol.readCaps(o),
                     pubKey = o.optString("pub", "")
@@ -189,7 +191,7 @@ object ShareClient {
                         } catch (_: java.net.SocketTimeoutException) {
                             if (shouldCancel()) throw DownloadCancelledException()
                             timeouts++
-                            if (timeouts > 40) throw RuntimeException("连接超时")
+                            if (timeouts > 40) throw RuntimeException(I18n.t("连接超时"))
                             continue
                         }
                         if (n < 0) break
@@ -205,7 +207,7 @@ object ShareClient {
             // 连接提前关闭（字节数不足）时：本地已取消则按取消处理，否则视为传输中断
             if (total > 0 && done < total) {
                 if (shouldCancel()) throw DownloadCancelledException()
-                throw RuntimeException("传输中断")
+                throw RuntimeException(I18n.t("传输中断"))
             }
             return done
         } finally {
@@ -279,7 +281,7 @@ object ShareClient {
                             } catch (_: java.net.SocketTimeoutException) {
                                 if (shouldCancel()) throw DownloadCancelledException()
                                 timeouts++
-                                if (timeouts > 40) throw RuntimeException("连接超时")
+                                if (timeouts > 40) throw RuntimeException(I18n.t("连接超时"))
                                 continue
                             }
                             if (n < 0) break
@@ -302,7 +304,7 @@ object ShareClient {
                 }
             }
             if (shouldCancel()) throw DownloadCancelledException()
-            if (done < plainTotal) throw RuntimeException("传输中断")
+            if (done < plainTotal) throw RuntimeException(I18n.t("传输中断"))
             return done
         } finally {
             try {

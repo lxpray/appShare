@@ -1,11 +1,14 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,12 +23,15 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -60,7 +66,12 @@ fun AppShareLogo(size: Dp, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun AppHeader(subtitle: String, deviceName: String, onDeviceClick: () -> Unit) {
+fun AppHeader(
+    subtitle: String,
+    deviceName: String,
+    onDeviceClick: () -> Unit,
+    onThemeClick: () -> Unit = {}
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -78,6 +89,22 @@ fun AppHeader(subtitle: String, deviceName: String, onDeviceClick: () -> Unit) {
             )
             Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surface)
+                .clickable { onThemeClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Rounded.DarkMode,
+                contentDescription = I18n.t("外观"),
+                modifier = Modifier.size(17.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(8.dp))
         Row(
             Modifier
                 .clip(RoundedCornerShape(50))
@@ -99,7 +126,7 @@ fun AppHeader(subtitle: String, deviceName: String, onDeviceClick: () -> Unit) {
             Spacer(Modifier.width(4.dp))
             Icon(
                 Icons.Rounded.Edit,
-                contentDescription = "修改设备名称",
+                contentDescription = I18n.t("修改设备名称"),
                 modifier = Modifier.size(12.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -114,7 +141,7 @@ fun AppBottomBar(tab: Int, onSelect: (Int) -> Unit, pendingCount: Int, peerCount
             selected = tab == 0,
             onClick = { onSelect(0) },
             icon = { Icon(Icons.Rounded.Apps, contentDescription = null) },
-            label = { Text("应用") }
+            label = { Text(I18n.t("应用")) }
         )
         NavigationBarItem(
             selected = tab == 1,
@@ -124,7 +151,7 @@ fun AppBottomBar(tab: Int, onSelect: (Int) -> Unit, pendingCount: Int, peerCount
                     if (peerCount > 0) Badge { Text("$peerCount") }
                 }) { Icon(Icons.Rounded.FolderShared, contentDescription = null) }
             },
-            label = { Text("共享") }
+            label = { Text(I18n.t("共享")) }
         )
         NavigationBarItem(
             selected = tab == 2,
@@ -134,7 +161,43 @@ fun AppBottomBar(tab: Int, onSelect: (Int) -> Unit, pendingCount: Int, peerCount
                     if (pendingCount > 0) Badge { Text("$pendingCount") }
                 }) { Icon(Icons.Rounded.Folder, contentDescription = null) }
             },
-            label = { Text("文件") }
+            label = { Text(I18n.t("文件")) }
+        )
+    }
+}
+
+@Composable
+fun AppNavRail(tab: Int, onSelect: (Int) -> Unit, pendingCount: Int, peerCount: Int) {
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxHeight()
+    ) {
+        Spacer(Modifier.height(10.dp))
+        NavigationRailItem(
+            selected = tab == 0,
+            onClick = { onSelect(0) },
+            icon = { Icon(Icons.Rounded.Apps, contentDescription = null) },
+            label = { Text(I18n.t("应用")) }
+        )
+        NavigationRailItem(
+            selected = tab == 1,
+            onClick = { onSelect(1) },
+            icon = {
+                BadgedBox(badge = {
+                    if (peerCount > 0) Badge { Text("$peerCount") }
+                }) { Icon(Icons.Rounded.FolderShared, contentDescription = null) }
+            },
+            label = { Text(I18n.t("共享")) }
+        )
+        NavigationRailItem(
+            selected = tab == 2,
+            onClick = { onSelect(2) },
+            icon = {
+                BadgedBox(badge = {
+                    if (pendingCount > 0) Badge { Text("$pendingCount") }
+                }) { Icon(Icons.Rounded.Folder, contentDescription = null) }
+            },
+            label = { Text(I18n.t("文件")) }
         )
     }
 }

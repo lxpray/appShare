@@ -3,6 +3,7 @@ package com.appshare
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +11,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import com.appshare.service.ShareService
 import com.appshare.ui.AppRoot
@@ -22,11 +26,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        I18n.refresh(resources.configuration.locales[0])
         enableEdgeToEdge()
         startShareService()
         handleSystemShareIntent(intent)
+        handleShortcutIntent(intent)
         setContent {
-            AppShareTheme {
+            val app = application as App
+            val mode by app.themeMode.collectAsState()
+            val dark = when (mode) {
+                1 -> false
+                2 -> true
+                else -> isSystemInDarkTheme()
+            }
+            AppShareTheme(dark = dark) {
                 AppRoot()
             }
         }
@@ -41,6 +54,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleSystemShareIntent(intent)
+        handleShortcutIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        I18n.refresh(resources.configuration.locales[0])
     }
 
     override fun onResume() {
@@ -52,6 +71,14 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         App.foreground = false
+    }
+
+    /** 桌面快捷方式入口：读取 extra 并通知界面执行对应动作 */
+    private fun handleShortcutIntent(intent: Intent?) {
+        if (intent == null) return
+        val type = intent.getStringExtra(EXTRA_SHORTCUT) ?: return
+        intent.removeExtra(EXTRA_SHORTCUT)
+        (application as App).fireShortcut(type)
     }
 
     /** 接收其他 App 通过系统分享菜单（ACTION_SEND / ACTION_SEND_MULTIPLE）传来的文件或文本 */
@@ -66,7 +93,7 @@ class MainActivity : ComponentActivity() {
         }
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (uris.isEmpty() && text.isNullOrBlank()) return
-        val names = uris.map { queryDisplayName(this, it)?.takeIf { n -> n.isNotBlank() } ?: "文件" }
+        val names = uris.map { queryDisplayName(this, it)?.takeIf { n -> n.isNotBlank() } ?: I18n.t("文件") }
         (application as App).engine.queueSystemShare(uris, names, text)
     }
 
@@ -91,5 +118,12 @@ class MainActivity : ComponentActivity() {
             ContextCompat.startForegroundService(this, Intent(this, ShareService::class.java))
         } catch (_: Exception) {
         }
+    }
+
+    companion object {
+        const val EXTRA_SHORTCUT = "com.appshare.extra.SHORTCUT"
+        const val SHORTCUT_SEND_TEXT = "send_text"
+        const val SHORTCUT_OPEN_WEB = "open_web"
+        const val SHORTCUT_WIFI_DIRECT = "wifi_direct"
     }
 }

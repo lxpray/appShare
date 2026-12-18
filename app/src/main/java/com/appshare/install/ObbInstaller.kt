@@ -1,5 +1,7 @@
 package com.appshare.install
 
+
+import com.appshare.I18n
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -74,8 +76,8 @@ object ObbInstaller {
         obbs: List<ObbSource>,
         onProgress: (copied: Long, total: Long) -> Unit
     ): ObbResult = withContext(Dispatchers.IO) {
-        if (obbs.isEmpty()) return@withContext ObbResult(true, "无 OBB 数据")
-        if (!hasAccess(context)) return@withContext ObbResult(false, "未授予「所有文件访问权限」")
+        if (obbs.isEmpty()) return@withContext ObbResult(true, I18n.t("无 OBB 数据"))
+        if (!hasAccess(context)) return@withContext ObbResult(false, I18n.t("未授予「所有文件访问权限」"))
 
         val total = obbs.sumOf { it.size.coerceAtLeast(0) }
         val root = obbRoot()
@@ -90,7 +92,7 @@ object ObbInstaller {
             if (avail < total + MIN_FREE_MARGIN) {
                 return@withContext ObbResult(
                     false,
-                    "存储空间不足：OBB 需要 ${humanSize(total)}，可用 ${humanSize(avail)}"
+                    I18n.t("存储空间不足：OBB 需要 %s，可用 %s", humanSize(total), humanSize(avail))
                 )
             }
         } catch (_: Exception) {
@@ -107,7 +109,7 @@ object ObbInstaller {
                     val entry = zip.getEntry(o.entryName) ?: continue
                     val dir = File(root, o.pkg)
                     if (!dir.exists() && !dir.mkdirs()) {
-                        return@withContext ObbResult(false, "无法创建目录 ${dir.absolutePath}")
+                        return@withContext ObbResult(false, I18n.t("无法创建目录 %s", dir.absolutePath))
                     }
                     val dest = File(dir, o.relPath)
                     dest.parentFile?.let { if (!it.exists()) it.mkdirs() }
@@ -150,11 +152,11 @@ object ObbInstaller {
                 }
             }
         } catch (e: Exception) {
-            return@withContext ObbResult(false, e.message ?: "读取安装包失败")
+            return@withContext ObbResult(false, e.message ?: I18n.t("读取安装包失败"))
         }
         val msg = buildString {
-            append("已写入 $written 个 OBB")
-            if (skipped > 0) append("（$skipped 个已存在，跳过）")
+            append(I18n.t("已写入 %s 个 OBB", written))
+            if (skipped > 0) append(I18n.t("（%s 个已存在，跳过）", skipped))
         }
         ObbResult(true, msg)
     }

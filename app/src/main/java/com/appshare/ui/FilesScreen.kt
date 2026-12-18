@@ -1,5 +1,7 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -96,7 +98,7 @@ fun FilesScreen(
         if (!canInstall) {
             item { PermissionBanner(onOpenInstallSettings) }
         }
-        item { SectionHeader("文件记录", count = transfers.size) }
+        item { SectionHeader(I18n.t("文件记录"), count = transfers.size) }
         item {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -127,9 +129,9 @@ fun FilesScreen(
             item {
                 EmptyCard(
                     Icons.Rounded.Inbox,
-                    if (transfers.isEmpty()) "还没有文件记录" else "该分类下暂无文件",
-                    if (transfers.isEmpty()) "附近设备向您共享应用或文件后会显示在这里\nAPK/APKS/XAPK 等安装包可直接点「安装」"
-                    else "切换到其他分类查看，或让附近设备再发一份"
+                    if (transfers.isEmpty()) I18n.t("还没有文件记录") else I18n.t("该分类下暂无文件"),
+                    if (transfers.isEmpty()) I18n.t("附近设备向您共享应用或文件后会显示在这里\nAPK/APKS/XAPK 等安装包可直接点「安装」")
+                    else I18n.t("切换到其他分类查看，或让附近设备再发一份")
                 )
             }
         } else {
@@ -172,9 +174,9 @@ private fun InstallCard(
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("本地安装", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(I18n.t("本地安装"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "APK · APKS · XAPK · APKM · ZIP，支持分卷多选",
+                    I18n.t("APK · APKS · XAPK · APKM · ZIP，支持分卷多选"),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -192,14 +194,14 @@ private fun InstallCard(
         ) {
             Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            Text("选择安装包", fontWeight = FontWeight.SemiBold)
+            Text(I18n.t("选择安装包"), fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("安装后自动删除安装包", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(I18n.t("安装后自动删除安装包"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "安装成功后自动清理手机里的安装包副本",
+                    I18n.t("安装成功后自动清理手机里的安装包副本"),
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -271,13 +273,13 @@ private fun PermissionBanner(onOpenSettings: () -> Unit) {
         Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(
-            "未开启「安装未知应用」，应用将无法安装",
+            I18n.t("未开启「安装未知应用」，应用将无法安装"),
             fontSize = 12.sp,
             color = Color(0xFF92400E),
             modifier = Modifier.weight(1f)
         )
         TextButton(onClick = onOpenSettings) {
-            Text("去开启", fontSize = 12.sp, color = Color(0xFFD97706), fontWeight = FontWeight.SemiBold)
+            Text(I18n.t("去开启"), fontSize = 12.sp, color = Color(0xFFD97706), fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -336,13 +338,13 @@ private fun TransferCard(
                 )
                 Text(
                     buildString {
-                        append("来自 ${t.peerName} · ${formatTime(t.time)}")
+                        append(I18n.t("来自 %s · %s", t.peerName, formatTime(t.time)))
                         if (isText) {
-                            append(" · 文本 ${t.text.orEmpty().length} 字")
+                            append(I18n.t(" · 文本 %s 字", t.text.orEmpty().length))
                         } else {
                             if (isApp && !t.versionName.isNullOrBlank()) append(" · v${t.versionName}")
                             if (t.label != null && t.name != t.label) append(" · ${t.name}")
-                            append(if (t.encrypted) " · 已加密" else " · 未加密")
+                            append(if (t.encrypted) I18n.t(" · 已加密") else I18n.t(" · 未加密"))
                         }
                     },
                     fontSize = 11.sp,
@@ -359,14 +361,14 @@ private fun TransferCard(
                             if (content.isNotEmpty()) {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 cm?.setPrimaryClip(ClipData.newPlainText("appShare", content))
-                                Toast.makeText(context, "已复制文本", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, I18n.t("已复制文本"), Toast.LENGTH_SHORT).show()
                             }
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(3.dp))
-                        Text("复制", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(I18n.t("复制"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             } else if (t.status == TransferStatus.DOWNLOADING) {
@@ -374,7 +376,7 @@ private fun TransferCard(
                     onClick = { onCancelTransfer(t) },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Text("取消", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                    Text(I18n.t("取消"), fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                 }
             } else if (canShowInstall) {
                 TextButton(
@@ -383,9 +385,9 @@ private fun TransferCard(
                 ) {
                     Text(
                         when (t.status) {
-                            TransferStatus.FAILED -> "重试安装"
-                            TransferStatus.INSTALLED -> "重新安装"
-                            else -> "安装"
+                            TransferStatus.FAILED -> I18n.t("重试安装")
+                            TransferStatus.INSTALLED -> I18n.t("重新安装")
+                            else -> I18n.t("安装")
                         },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -421,7 +423,7 @@ private fun TransferCard(
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    t.message ?: "已收到文本",
+                    t.message ?: I18n.t("已收到文本"),
                     fontSize = 12.sp,
                     color = if (t.status == TransferStatus.FAILED) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurfaceVariant
@@ -438,7 +440,7 @@ private fun TransferCard(
                 val eta = formatEta(t.totalBytes - t.bytes, t.speedBps)
                 Text(
                     buildString {
-                        append("正在接收 ${formatSize(t.bytes)} / ${formatSize(t.totalBytes)} · ${(progress * 100).toInt()}%")
+                        append(I18n.t("正在接收 %s / %s · %s%%", formatSize(t.bytes), formatSize(t.totalBytes), (progress * 100).toInt()))
                         if (t.speedBps > 0) append(" · ${formatSpeed(t.speedBps)}")
                         if (eta.isNotEmpty()) append(" · $eta")
                         if (!t.message.isNullOrBlank()) append(" · ${t.message}")
@@ -450,25 +452,25 @@ private fun TransferCard(
             TransferStatus.INSTALLING -> {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)))
                 Spacer(Modifier.height(6.dp))
-                Text("正在安装${t.label?.let { "「$it」" } ?: ""}…", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(I18n.t("正在安装%s…", t.label?.let { I18n.t("「%s」", it) } ?: ""), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TransferStatus.INSTALLED -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(t.message ?: "已安装", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t.message ?: I18n.t("已安装"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TransferStatus.SAVED -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(t.message ?: "已保存到 下载/appShare", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t.message ?: I18n.t("已保存到 下载/appShare"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TransferStatus.FAILED -> Text(
-                t.message ?: "失败",
+                t.message ?: I18n.t("失败"),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.error
             )
             TransferStatus.CANCELLED -> Text(
-                t.message ?: "已取消",
+                t.message ?: I18n.t("已取消"),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

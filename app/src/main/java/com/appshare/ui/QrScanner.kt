@@ -1,5 +1,7 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import android.content.Context
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -133,10 +135,10 @@ fun QrScannerDialog(onDismiss: () -> Unit, onDecoded: (String) -> Boolean) {
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.45f))
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White)
+                        Icon(Icons.Rounded.Close, contentDescription = I18n.t("关闭"), tint = Color.White)
                     }
                     Text(
-                        "扫描对方二维码",
+                        I18n.t("扫描对方二维码"),
                         color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -152,7 +154,7 @@ fun QrScannerDialog(onDismiss: () -> Unit, onDecoded: (String) -> Boolean) {
                         .border(2.dp, Color.White, RoundedCornerShape(24.dp))
                 )
                 Text(
-                    "在对方的 appShare「共享」页点「我的二维码」\n将二维码放入框内即可自动添加设备",
+                    I18n.t("在对方的 appShare「共享」页点「我的二维码」\n将二维码放入框内即可自动添加设备"),
                     color = Color.White.copy(alpha = 0.88f),
                     fontSize = 13.sp,
                     lineHeight = 19.sp,

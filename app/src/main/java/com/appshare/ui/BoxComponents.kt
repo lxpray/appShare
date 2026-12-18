@@ -1,5 +1,7 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,15 +53,15 @@ import com.appshare.util.formatSize
 
 /** 分享箱倒计时文案 */
 internal fun boxRemainText(box: ShareBox, now: Long): String {
-    if (box.expiresAt <= 0L) return "永久有效"
+    if (box.expiresAt <= 0L) return I18n.t("永久有效")
     val ms = box.expiresAt - now
-    if (ms <= 0L) return "已过期"
+    if (ms <= 0L) return I18n.t("已过期")
     val s = ms / 1000
     return when {
-        s < 60 -> "剩余 ${s + 1} 秒"
-        s < 3600 -> "剩余 ${s / 60} 分钟"
-        s < 86400 -> "剩余 ${s / 3600} 小时 ${(s % 3600) / 60} 分"
-        else -> "剩余 ${s / 86400} 天 ${(s % 86400) / 3600} 小时"
+        s < 60 -> I18n.t("剩余 %s 秒", s + 1)
+        s < 3600 -> I18n.t("剩余 %s 分钟", s / 60)
+        s < 86400 -> I18n.t("剩余 %s 小时 %s 分", s / 3600, (s % 3600) / 60)
+        else -> I18n.t("剩余 %s 天 %s 小时", s / 86400, (s % 86400) / 3600)
     }
 }
 
@@ -107,7 +109,7 @@ fun ShareBoxCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    box.files.joinToString("、") { it.name },
+                    box.files.joinToString(I18n.listSep()) { it.name },
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -117,7 +119,7 @@ fun ShareBoxCard(
             IconButton(onClick = onShowQr, modifier = Modifier.size(36.dp)) {
                 Icon(
                     Icons.Rounded.QrCode2,
-                    contentDescription = "取件二维码",
+                    contentDescription = I18n.t("取件二维码"),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
@@ -125,7 +127,7 @@ fun ShareBoxCard(
             IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
                 Icon(
                     Icons.Rounded.DeleteOutline,
-                    contentDescription = "停止分享",
+                    contentDescription = I18n.t("停止分享"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
@@ -134,7 +136,7 @@ fun ShareBoxCard(
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text("取件码", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(I18n.t("取件码"), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     codeText,
                     fontSize = 24.sp,
@@ -154,9 +156,9 @@ fun ShareBoxCard(
                 val downloaded = box.files.count { it.downloaded }
                 Text(
                     buildString {
-                        append("${box.files.size} 个文件")
-                        if (box.singleUse) append(" · 一次性 已取 $downloaded/${box.files.size}")
-                        else append(" · 可重复下载")
+                        append(I18n.t("%s 个文件", box.files.size))
+                        if (box.singleUse) append(I18n.t(" · 一次性 已取 %s/%s", downloaded, box.files.size))
+                        else append(I18n.t(" · 可重复下载"))
                     },
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -165,10 +167,10 @@ fun ShareBoxCard(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onCopy) {
-                Text("复制取件码", fontSize = 12.sp)
+                Text(I18n.t("复制取件码"), fontSize = 12.sp)
             }
             TextButton(onClick = onCopyLink) {
-                Text("复制取件链接", fontSize = 12.sp)
+                Text(I18n.t("复制取件链接"), fontSize = 12.sp)
             }
         }
     }
@@ -183,10 +185,10 @@ fun CreateBoxDialog(
 ) {
     val options = remember {
         listOf(
-            10 * 60_000L to "10 分钟",
-            60 * 60_000L to "1 小时",
-            24 * 60 * 60_000L to "24 小时",
-            0L to "永久"
+            10 * 60_000L to I18n.t("10 分钟"),
+            60 * 60_000L to I18n.t("1 小时"),
+            24 * 60 * 60_000L to I18n.t("24 小时"),
+            0L to I18n.t("永久")
         )
     }
     var selectedIndex by remember { mutableStateOf(1) }
@@ -194,10 +196,10 @@ fun CreateBoxDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                Text("新建分享箱", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(I18n.t("新建分享箱"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "生成 6 位取件码后，在电脑或手机浏览器打开本机地址输入取件码即可下载",
+                    I18n.t("生成 6 位取件码后，在电脑或手机浏览器打开本机地址输入取件码即可下载"),
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -235,7 +237,7 @@ fun CreateBoxDialog(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("有效期", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(I18n.t("有效期"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     options.forEachIndexed { idx, (_, label) ->
@@ -265,9 +267,9 @@ fun CreateBoxDialog(
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("一次性取件", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(I18n.t("一次性取件"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            "每个文件仅可下载一次，全部取完后取件码自动失效",
+                            I18n.t("每个文件仅可下载一次，全部取完后取件码自动失效"),
                             fontSize = 11.sp,
                             lineHeight = 15.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -282,14 +284,14 @@ fun CreateBoxDialog(
                         modifier = Modifier.weight(1f).height(46.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("取消")
+                        Text(I18n.t("取消"))
                     }
                     Button(
                         onClick = { onCreate(options[selectedIndex].first, singleUse) },
                         modifier = Modifier.weight(1f).height(46.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("生成取件码")
+                        Text(I18n.t("生成取件码"))
                     }
                 }
             }
@@ -313,7 +315,7 @@ fun BoxQrDialog(
                 Modifier.fillMaxWidth().padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("分享箱取件码", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(I18n.t("分享箱取件码"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(3.dp))
                 Text(
                     box.title,
@@ -341,12 +343,12 @@ fun BoxQrDialog(
                     if (qr != null) {
                         Image(
                             bitmap = qr,
-                            contentDescription = "取件二维码",
+                            contentDescription = I18n.t("取件二维码"),
                             modifier = Modifier.size(210.dp)
                         )
                     } else {
                         Text(
-                            "未连接 Wi-Fi，无法生成取件链接二维码",
+                            I18n.t("未连接 Wi-Fi，无法生成取件链接二维码"),
                             color = Color.Black,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp)
@@ -355,7 +357,7 @@ fun BoxQrDialog(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    url ?: "连接 Wi-Fi / 热点后可在浏览器输入取件码取件",
+                    url ?: I18n.t("连接 Wi-Fi / 热点后可在浏览器输入取件码取件"),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
@@ -363,7 +365,7 @@ fun BoxQrDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "用电脑或手机浏览器扫码/打开链接，或直接访问本机地址输入取件码即可下载，无需安装 appShare",
+                    I18n.t("用电脑或手机浏览器扫码/打开链接，或直接访问本机地址输入取件码即可下载，无需安装 appShare"),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -375,7 +377,7 @@ fun BoxQrDialog(
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("关闭")
+                    Text(I18n.t("关闭"))
                 }
             }
         }

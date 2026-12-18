@@ -1,5 +1,7 @@
 package com.appshare.model
 
+
+import com.appshare.I18n
 import com.appshare.util.DeviceProfile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -262,7 +264,7 @@ object Protocol {
             SharePayload(
                 requestId = o.getString("requestId"),
                 fromId = from.optString("id"),
-                fromName = from.optString("name", "未知设备"),
+                fromName = from.optString("name", I18n.t("未知设备")),
                 fromModel = from.optString("model", ""),
                 fromPort = from.optInt("port", DEFAULT_HTTP_PORT),
                 fromHost = host,

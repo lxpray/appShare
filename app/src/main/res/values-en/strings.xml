@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">appShare</string>
+
+    <string name="shortcut_send_text">Send text</string>
+    <string name="shortcut_send_text_long">Send text to nearby devices</string>
+    <string name="shortcut_open_web">Web inbox</string>
+    <string name="shortcut_open_web_long">Open inbox in computer browser</string>
+    <string name="shortcut_wifi_direct">Wi-Fi Direct</string>
+    <string name="shortcut_wifi_direct_long">Direct link without a router</string>
+
+    <string name="tile_label">appShare Share</string>
+</resources>

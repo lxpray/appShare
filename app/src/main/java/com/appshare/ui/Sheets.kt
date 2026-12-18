@@ -1,5 +1,7 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -99,7 +101,7 @@ fun AppActionSheet(
                         )
                         if (app.hasSplits) {
                             Spacer(Modifier.width(6.dp))
-                            Tag("分包")
+                            Tag(I18n.t("分包"))
                         }
                     }
                 }
@@ -113,11 +115,11 @@ fun AppActionSheet(
             ) {
                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("一键共享", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text(I18n.t("一键共享"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "提取应用并发送给附近设备，对方同意后自动接收安装，可选择多台设备",
+                I18n.t("提取应用并发送给附近设备，对方同意后自动接收安装，可选择多台设备"),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -130,7 +132,7 @@ fun AppActionSheet(
                     modifier = Modifier.weight(1f).height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("提取 APK", fontSize = 13.sp)
+                    Text(I18n.t("提取 APK"), fontSize = 13.sp)
                 }
                 OutlinedButton(
                     onClick = { onExport(true) },
@@ -138,7 +140,7 @@ fun AppActionSheet(
                     modifier = Modifier.weight(1f).height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("提取 APKS", fontSize = 13.sp)
+                    Text(I18n.t("提取 APKS"), fontSize = 13.sp)
                 }
             }
             if (extracting) {
@@ -146,7 +148,7 @@ fun AppActionSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("正在提取，请稍候…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(I18n.t("正在提取，请稍候…"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -250,7 +252,7 @@ fun PeerPickerSheet(
                         )
                     }
                     Spacer(Modifier.width(4.dp))
-                    Text(if (refreshing) "搜索中…" else "刷新设备", fontSize = 13.sp)
+                    Text(if (refreshing) I18n.t("搜索中…") else I18n.t("刷新设备"), fontSize = 13.sp)
                 }
             }
             LaunchedEffect(refreshing) {
@@ -277,7 +279,7 @@ fun PeerPickerSheet(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "已自动屏蔽 $blockedCount 台无法安装的设备，已置灰不可选，原因见下方红色标注",
+                        I18n.t("已自动屏蔽 %s 台无法安装的设备，已置灰不可选，原因见下方红色标注", blockedCount),
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.error,
@@ -295,10 +297,10 @@ fun PeerPickerSheet(
                         .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("没有发现附近的 appShare 设备", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(I18n.t("没有发现附近的 appShare 设备"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "请确认对方已打开 appShare 且在同一 Wi-Fi；\n也可以手动输入对方 IP 连接",
+                        I18n.t("请确认对方已打开 appShare 且在同一 Wi-Fi；\n也可以手动输入对方 IP 连接"),
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -311,7 +313,7 @@ fun PeerPickerSheet(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("手动添加设备")
+                    Text(I18n.t("手动添加设备"))
                 }
             } else {
                 Column(
@@ -342,12 +344,12 @@ fun PeerPickerSheet(
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onAddManual) {
-                        Text("找不到设备？手动添加", fontSize = 12.sp)
+                        Text(I18n.t("找不到设备？手动添加"), fontSize = 12.sp)
                     }
                     Spacer(Modifier.weight(1f))
                     if (blockedCount > 0) {
                         Text(
-                            "不可选设备已置灰",
+                            I18n.t("不可选设备已置灰"),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -362,10 +364,10 @@ fun PeerPickerSheet(
                 ) {
                     Text(
                         when {
-                            selected.isNotEmpty() -> "发送给 ${selected.count { it !in blockedIds }} 台设备"
-                            checkingCount > 0 -> "正在检测设备兼容性…"
-                            selectableCount == 0 -> "附近设备均无法安装此应用"
-                            else -> "请选择接收设备"
+                            selected.isNotEmpty() -> I18n.t("发送给 %s 台设备", selected.count { it !in blockedIds })
+                            checkingCount > 0 -> I18n.t("正在检测设备兼容性…")
+                            selectableCount == 0 -> I18n.t("附近设备均无法安装此应用")
+                            else -> I18n.t("请选择接收设备")
                         },
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp
@@ -429,7 +431,7 @@ private fun PeerCompatRow(
                 )
                 if (blocked) {
                     Spacer(Modifier.width(6.dp))
-                    BlockedTag(compat.tag ?: "不可安装")
+                    BlockedTag(compat.tag ?: I18n.t("不可安装"))
                 } else if (!checking && !compat.tag.isNullOrBlank()) {
                     Spacer(Modifier.width(6.dp))
                     Tag(compat.tag!!)
@@ -478,7 +480,7 @@ private fun PeerCompatRow(
         when {
             blocked -> Icon(
                 Icons.Rounded.Block,
-                contentDescription = "不可安装",
+                contentDescription = I18n.t("不可安装"),
                 tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
                 modifier = Modifier.size(22.dp)
             )
@@ -512,7 +514,7 @@ private fun peerInfoText(p: Peer): String {
     // 关键兼容性信息在前，机型名放最后（宽度不足时只截断机型）
     if (p.abis.isNotEmpty()) parts.add(DeviceCaps.abiShort(p.abis))
     if (p.sdk > 0) parts.add("Android ${DeviceCaps.sdkToAndroid(p.sdk)}")
-    if (p.abis.isEmpty() && p.sdk == 0) parts.add("旧版 appShare（未上报架构）")
+    if (p.abis.isEmpty() && p.sdk == 0) parts.add(I18n.t("旧版 appShare（未上报架构）"))
     if (p.model.isNotBlank()) parts.add(p.model)
     return parts.joinToString(" · ")
 }

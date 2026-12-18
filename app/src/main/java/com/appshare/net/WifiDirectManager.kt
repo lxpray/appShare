@@ -1,5 +1,7 @@
 package com.appshare.net
 
+
+import com.appshare.I18n
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -29,11 +31,11 @@ data class P2pDeviceInfo(
 ) {
     val statusText: String
         get() = when (status) {
-            WifiP2pDevice.CONNECTED -> "已连接"
-            WifiP2pDevice.INVITED -> "等待确认…"
-            WifiP2pDevice.FAILED -> "连接失败"
-            WifiP2pDevice.AVAILABLE -> "可连接"
-            WifiP2pDevice.UNAVAILABLE -> "不可用"
+            WifiP2pDevice.CONNECTED -> I18n.t("已连接")
+            WifiP2pDevice.INVITED -> I18n.t("等待确认…")
+            WifiP2pDevice.FAILED -> I18n.t("连接失败")
+            WifiP2pDevice.AVAILABLE -> I18n.t("可连接")
+            WifiP2pDevice.UNAVAILABLE -> I18n.t("不可用")
             else -> ""
         }
 }
@@ -94,7 +96,7 @@ class WifiDirectManager(
                             connectingAddress = null,
                             connectingName = null,
                             message = null,
-                            error = if (it.connected) "WLAN 已关闭，直连已中断" else null
+                            error = if (it.connected) I18n.t("WLAN 已关闭，直连已中断") else null
                         )
                     }
                 }
@@ -124,10 +126,10 @@ class WifiDirectManager(
             try {
                 channel = m.initialize(appContext, Looper.getMainLooper()) {
                     channel = null
-                    _state.update { it.copy(error = "WLAN 直连通道已断开，请关闭后重试") }
+                    _state.update { it.copy(error = I18n.t("WLAN 直连通道已断开，请关闭后重试")) }
                 }
             } catch (_: Exception) {
-                _state.update { it.copy(error = "当前设备无法使用 WLAN 直连", supported = false) }
+                _state.update { it.copy(error = I18n.t("当前设备无法使用 WLAN 直连"), supported = false) }
             }
         }
         return channel
@@ -160,6 +162,15 @@ class WifiDirectManager(
         _state.update { it.copy(enabled = wifiOn || it.enabled) }
         requestPeers()
         requestConnection()
+    }
+
+    fun unregister() {
+        if (!registered) return
+        try {
+            appContext.unregisterReceiver(receiver)
+        } catch (_: Exception) {
+        }
+        registered = false
     }
 
     private fun isLocationEnabled(): Boolean {
@@ -201,11 +212,11 @@ class WifiDirectManager(
         val m = manager
         val ch = ensureChannel()
         if (m == null || ch == null) {
-            _state.update { it.copy(error = "此设备不支持 WLAN 直连", discovering = false) }
+            _state.update { it.copy(error = I18n.t("此设备不支持 WLAN 直连"), discovering = false) }
             return
         }
         if (_state.value.connected) {
-            _state.update { it.copy(discovering = false, message = "已建立直连，可直接互传文件") }
+            _state.update { it.copy(discovering = false, message = I18n.t("已建立直连，可直接互传文件")) }
             return
         }
         // 搜索 WLAN 直连设备依赖定位开关（Android 12 及以下必现；部分新系统同样要求）
@@ -213,13 +224,13 @@ class WifiDirectManager(
             _state.update {
                 it.copy(
                     discovering = false,
-                    error = "请开启系统「位置信息」开关（搜索 WLAN 直连设备需要）"
+                    error = I18n.t("请开启系统「位置信息」开关（搜索 WLAN 直连设备需要）")
                 )
             }
             return
         }
         if (!_state.value.enabled) {
-            _state.update { it.copy(discovering = false, error = "请先开启系统 WLAN") }
+            _state.update { it.copy(discovering = false, error = I18n.t("请先开启系统 WLAN")) }
             return
         }
         cancelStopTask()
@@ -235,9 +246,9 @@ class WifiDirectManager(
                         it.copy(
                             discovering = false,
                             error = when (reason) {
-                                WifiP2pManager.P2P_UNSUPPORTED -> "此设备不支持 WLAN 直连"
-                                WifiP2pManager.BUSY -> "系统忙碌，请稍后重试"
-                                else -> "搜索失败：${reasonText(reason)}"
+                                WifiP2pManager.P2P_UNSUPPORTED -> I18n.t("此设备不支持 WLAN 直连")
+                                WifiP2pManager.BUSY -> I18n.t("系统忙碌，请稍后重试")
+                                else -> I18n.t("搜索失败：%s", reasonText(reason))
                             }
                         )
                     }
@@ -247,15 +258,15 @@ class WifiDirectManager(
             val task = Runnable {
                 if (_state.value.discovering && !_state.value.connected) {
                     stopDiscoverOnly()
-                    _state.update { it.copy(discovering = false, message = "搜索结束，可点「重新搜索」") }
+                    _state.update { it.copy(discovering = false, message = I18n.t("搜索结束，可点「重新搜索」")) }
                 }
             }
             stopDiscoverTask = task
             handler.postDelayed(task, 30_000L)
         } catch (e: SecurityException) {
-            _state.update { it.copy(discovering = false, error = "缺少附近设备/位置信息权限，请授权后重试") }
+            _state.update { it.copy(discovering = false, error = I18n.t("缺少附近设备/位置信息权限，请授权后重试")) }
         } catch (e: Exception) {
-            _state.update { it.copy(discovering = false, error = "搜索失败：${e.message ?: "未知错误"}") }
+            _state.update { it.copy(discovering = false, error = I18n.t("搜索失败：%s", e.message ?: I18n.t("未知错误"))) }
         }
     }
 
@@ -269,7 +280,7 @@ class WifiDirectManager(
         val m = manager
         val ch = ensureChannel()
         if (m == null || ch == null) {
-            _state.update { it.copy(error = "此设备不支持 WLAN 直连") }
+            _state.update { it.copy(error = I18n.t("此设备不支持 WLAN 直连")) }
             return
         }
         if (_state.value.connected) return
@@ -287,7 +298,7 @@ class WifiDirectManager(
                 connectingAddress = address,
                 connectingName = name,
                 error = null,
-                message = "正在与 $name 建立直连，如系统弹出确认请点「同意」…"
+                message = I18n.t("正在与 %s 建立直连，如系统弹出确认请点「同意」…", name)
             )
         }
         try {
@@ -304,8 +315,8 @@ class WifiDirectManager(
                             connectingName = null,
                             message = null,
                             error = when (reason) {
-                                WifiP2pManager.BUSY -> "正在处理上一个连接请求，请稍后重试"
-                                WifiP2pManager.P2P_UNSUPPORTED -> "对方或本机不支持 WLAN 直连"
+                                WifiP2pManager.BUSY -> I18n.t("正在处理上一个连接请求，请稍后重试")
+                                WifiP2pManager.P2P_UNSUPPORTED -> I18n.t("对方或本机不支持 WLAN 直连")
                                 else -> reasonText(reason)
                             }
                         )
@@ -324,7 +335,7 @@ class WifiDirectManager(
                             connectingAddress = null,
                             connectingName = null,
                             message = null,
-                            error = "连接超时，请确认对方已打开 WLAN 直连页面后重试"
+                            error = I18n.t("连接超时，请确认对方已打开 WLAN 直连页面后重试")
                         )
                     }
                 }
@@ -337,7 +348,7 @@ class WifiDirectManager(
                     connectingAddress = null,
                     connectingName = null,
                     message = null,
-                    error = "缺少附近设备/位置信息权限，请授权后重试"
+                    error = I18n.t("缺少附近设备/位置信息权限，请授权后重试")
                 )
             }
         } catch (e: Exception) {
@@ -346,7 +357,7 @@ class WifiDirectManager(
                     connectingAddress = null,
                     connectingName = null,
                     message = null,
-                    error = "连接失败：${e.message ?: "未知错误"}"
+                    error = I18n.t("连接失败：%s", e.message ?: I18n.t("未知错误"))
                 )
             }
         }
@@ -446,16 +457,16 @@ class WifiDirectManager(
                 }
             }
         } catch (_: SecurityException) {
-            _state.update { it.copy(error = "缺少附近设备/位置信息权限") }
+            _state.update { it.copy(error = I18n.t("缺少附近设备/位置信息权限")) }
         } catch (_: Exception) {
         }
     }
 
     private fun reasonText(reason: Int): String = when (reason) {
-        WifiP2pManager.P2P_UNSUPPORTED -> "此设备不支持 WLAN 直连"
-        WifiP2pManager.BUSY -> "系统忙碌，请稍后重试"
-        WifiP2pManager.NO_SERVICE_REQUESTS -> "请先重新搜索设备"
-        WifiP2pManager.ERROR -> "WLAN 直连操作失败"
-        else -> "WLAN 直连失败（$reason）"
+        WifiP2pManager.P2P_UNSUPPORTED -> I18n.t("此设备不支持 WLAN 直连")
+        WifiP2pManager.BUSY -> I18n.t("系统忙碌，请稍后重试")
+        WifiP2pManager.NO_SERVICE_REQUESTS -> I18n.t("请先重新搜索设备")
+        WifiP2pManager.ERROR -> I18n.t("WLAN 直连操作失败")
+        else -> I18n.t("WLAN 直连失败（%s）", reason)
     }
 }

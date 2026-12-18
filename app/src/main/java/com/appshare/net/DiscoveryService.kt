@@ -1,5 +1,7 @@
 package com.appshare.net
 
+
+import com.appshare.I18n
 import com.appshare.model.APP_PROTO_VERSION
 import com.appshare.model.DISCOVERY_PORT
 import com.appshare.model.Peer
@@ -189,7 +191,7 @@ class DiscoveryService(
         val caps = Protocol.readCaps(o)
         val peer = Peer(
             id = id,
-            name = o.optString("name", "设备"),
+            name = o.optString("name", I18n.t("设备")),
             model = o.optString("model", ""),
             host = host,
             port = port,

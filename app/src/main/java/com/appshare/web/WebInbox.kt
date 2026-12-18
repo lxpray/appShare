@@ -1,19 +1,20 @@
 package com.appshare.web
 
-/** 电脑浏览器访问手机 IP:端口 时展示的「局域网收件箱」单文件网页（无外部依赖） */
+/** 电脑浏览器访问手机 IP:端口 时展示的「局域网收件箱」单文件网页（无外部依赖，按浏览器语言显示中文或英文） */
 object WebInbox {
-    fun html(deviceName: String): String {
+    fun html(deviceName: String, en: Boolean = false): String {
         val safeName = deviceName
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
+        fun t(zh: String, e: String): String = if (en) e else zh
         return """<!doctype html>
-<html lang="zh-CN">
+<html lang="${if (en) "en" else "zh-CN"}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>appShare 局域网收件箱</title>
+<title>${t("appShare 局域网收件箱", "appShare Web Inbox")}</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f5f6fa;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
@@ -52,39 +53,41 @@ button.primary{background:#4f46e5;color:#fff}
   <div class="wrap brand">
     <div class="logo">&#8644;</div>
     <div>
-      <h1>appShare 局域网收件箱</h1>
-      <div class="sub">设备：$safeName · 同一 Wi-Fi 下可直接与手机互传文件</div>
+      <h1>${t("appShare 局域网收件箱", "appShare Web Inbox")}</h1>
+      <div class="sub">${t("设备：", "Device: ")}$safeName · ${t("同一 Wi-Fi 下可直接与手机互传文件", "Transfer files with this phone over the same Wi-Fi")}</div>
     </div>
   </div>
 </header>
 <main>
   <section class="card">
-    <h2>取件码取件</h2>
+    <h2>${t("取件码取件", "Pick up with code")}</h2>
     <div style="display:flex;gap:8px">
-      <input id="pickupCode" inputmode="numeric" maxlength="6" placeholder="输入 6 位取件码" style="flex:1;min-width:0;border:1px solid #e5e7eb;border-radius:10px;padding:9px 12px;font-size:14px;outline:none">
-      <button class="primary" id="pickupBtn" type="button">取件</button>
+      <input id="pickupCode" inputmode="numeric" maxlength="6" placeholder="${t("输入 6 位取件码", "Enter 6-digit pickup code")}" style="flex:1;min-width:0;border:1px solid #e5e7eb;border-radius:10px;padding:9px 12px;font-size:14px;outline:none">
+      <button class="primary" id="pickupBtn" type="button">${t("取件", "Open")}</button>
     </div>
-    <div id="pickupMsg" class="size" style="margin-top:8px">手机「共享 → 分享箱」创建取件码后，可在此输入取件码打开取件箱下载文件</div>
+    <div id="pickupMsg" class="size" style="margin-top:8px">${t("手机「共享 → 分享箱」创建取件码后，可在此输入取件码打开取件箱下载文件", "Create a pickup code on the phone under Share → Share box, then enter it here to download files")}</div>
   </section>
   <section class="card">
-    <h2>上传到手机</h2>
-    <div id="drop" class="drop">点击选择文件，或将文件拖到此处
-      <small>支持多选，保存到手机「下载/appShare」，并在 appShare 文件页显示记录</small>
+    <h2>${t("上传到手机", "Upload to phone")}</h2>
+    <div id="drop" class="drop">${t("点击选择文件，或将文件拖到此处", "Click to choose files, or drag and drop them here")}
+      <small>${t("支持多选，保存到手机「下载/appShare」，并在 appShare 文件页显示记录", "Multiple files supported. Saved to Downloads/appShare on the phone and listed on the Files tab.")}</small>
     </div>
     <input id="file" type="file" multiple hidden>
     <div id="queue"></div>
   </section>
   <section class="card">
     <div class="row">
-      <h2>从手机下载</h2>
-      <button id="refresh" type="button">刷新</button>
+      <h2>${t("从手机下载", "Download from phone")}</h2>
+      <button id="refresh" type="button">${t("刷新", "Refresh")}</button>
     </div>
-    <div id="files"><div class="empty">正在读取手机共享文件…</div></div>
+    <div id="files"><div class="empty">${t("正在读取手机共享文件…", "Loading shared files…")}</div></div>
   </section>
-  <div class="foot">appShare · 数据只在局域网内传输，不经过外网服务器</div>
+  <div class="foot">${t("appShare · 数据只在局域网内传输，不经过外网服务器", "appShare · Data travels only over your local network, never through an external server")}</div>
 </main>
 <script>
 (function(){
+  var EN=${if (en) "true" else "false"};
+  function T(zh,eng){return EN?eng:zh;}
   var drop=document.getElementById('drop'), input=document.getElementById('file'), queue=document.getElementById('queue');
   drop.onclick=function(){input.click();};
   drop.ondragover=function(e){e.preventDefault();drop.classList.add('over');};
@@ -124,25 +127,25 @@ button.primary{background:#4f46e5;color:#fff}
         var r=JSON.parse(xhr.responseText||'{}');
         if(xhr.status===200&&r.ok){
           fill.style.width='100%';ico.textContent='✓';ico.style.background='#dcfce7';ico.style.color='#16a34a';
-          size.textContent='上传完成 · '+fmt(r.size||file.size);size.className='size ok';
+          size.textContent=T('上传完成','Uploaded')+' · '+fmt(r.size||file.size);size.className='size ok';
         }else{
           fail(r.error||('HTTP '+xhr.status));
         }
-      }catch(err){fail('返回异常');}
+      }catch(err){fail(T('返回异常','Bad response'));}
     };
-    xhr.onerror=function(){fail('网络错误');};
+    xhr.onerror=function(){fail(T('网络错误','Network error'));};
     function fail(msg){
       ico.textContent='!';ico.style.background='#fee2e2';ico.style.color='#dc2626';
-      size.textContent='上传失败：'+msg;size.className='size err';
+      size.textContent=T('上传失败：','Upload failed: ')+msg;size.className='size err';
     }
     xhr.send(file);
   }
   var filesBox=document.getElementById('files');
   function loadList(){
-    filesBox.innerHTML='<div class="empty">正在读取手机共享文件…</div>';
+    filesBox.innerHTML='<div class="empty">'+T('正在读取手机共享文件…','Loading shared files…')+'</div>';
     fetch('/api/shared').then(function(r){return r.json();}).then(function(list){
       if(!Array.isArray(list)||list.length===0){
-        filesBox.innerHTML='<div class="empty">手机「共享」页还没有共享文件，可在手机上点「添加文件」后再刷新。</div>';
+        filesBox.innerHTML='<div class="empty">'+T('手机「共享」页还没有共享文件，可在手机上点「添加文件」后再刷新。','No shared files yet. Tap Add files on the phone, then refresh.')+'</div>';
         return;
       }
       filesBox.innerHTML='';
@@ -150,16 +153,16 @@ button.primary{background:#4f46e5;color:#fff}
         var row=document.createElement('div');row.className='item';
         var ico=document.createElement('div');ico.className='icon';ico.textContent=(f.kind==='app')?'A':'F';
         var meta=document.createElement('div');meta.className='meta';
-        var nm=document.createElement('div');nm.className='name';esc(nm,f.name||'未命名');
+        var nm=document.createElement('div');nm.className='name';esc(nm,f.name||T('未命名','Unnamed'));
         var sz=document.createElement('div');sz.className='size';esc(sz,fmt(f.size||0)+(f.versionName?(' · v'+f.versionName):''));
         meta.appendChild(nm);meta.appendChild(sz);
-        var a=document.createElement('a');a.className='dl';a.textContent='下载';
+        var a=document.createElement('a');a.className='dl';a.textContent=T('下载','Download');
         a.href='/api/file/'+encodeURIComponent(f.token);
         row.appendChild(ico);row.appendChild(meta);row.appendChild(a);
         filesBox.appendChild(row);
       });
     }).catch(function(){
-      filesBox.innerHTML='<div class="empty">读取失败，请确认手机端 appShare 正在运行。</div>';
+      filesBox.innerHTML='<div class="empty">'+T('读取失败，请确认手机端 appShare 正在运行。','Failed to load. Make sure appShare is running on the phone.')+'</div>';
     });
   }
   document.getElementById('refresh').onclick=loadList;
@@ -168,7 +171,7 @@ button.primary{background:#4f46e5;color:#fff}
   var pickupMsg=document.getElementById('pickupMsg');
   function goPickup(){
     var c=(pickupInput.value||'').trim();
-    if(!/^\d{6}$/.test(c)){pickupMsg.textContent='请输入 6 位数字取件码';pickupMsg.className='size err';return;}
+    if(!/^\d{6}$/.test(c)){pickupMsg.textContent=T('请输入 6 位数字取件码','Enter a 6-digit pickup code');pickupMsg.className='size err';return;}
     location.href='/box?code='+encodeURIComponent(c);
   }
   document.getElementById('pickupBtn').onclick=goPickup;

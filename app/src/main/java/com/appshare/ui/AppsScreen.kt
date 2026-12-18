@@ -1,5 +1,7 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,7 +88,7 @@ fun AppsScreen(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            placeholder = { Text("搜索应用名或包名", fontSize = 14.sp) },
+            placeholder = { Text(I18n.t("搜索应用名或包名"), fontSize = 14.sp) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
@@ -103,7 +105,7 @@ fun AppsScreen(
         ) {
             if (selectionMode) {
                 Text(
-                    "已选 ${selected.size} 个应用",
+                    I18n.t("已选 %s 个应用", selected.size),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)
@@ -116,17 +118,17 @@ fun AppsScreen(
                         else selected.addAll(filtered.map { it.packageName }.filter { it !in selected })
                     },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) { Text("全选", fontSize = 12.sp) }
+                ) { Text(I18n.t("全选"), fontSize = 12.sp) }
                 TextButton(
                     onClick = {
                         selectionMode = false
                         selected.clear()
                     },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) { Text("取消", fontSize = 12.sp) }
+                ) { Text(I18n.t("取消"), fontSize = 12.sp) }
             } else {
                 Text(
-                    "共 ${filtered.size} 个应用",
+                    I18n.t("共 %s 个应用", filtered.size),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
@@ -137,11 +139,11 @@ fun AppsScreen(
                         selected.clear()
                     },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) { Text("多选", fontSize = 12.sp) }
+                ) { Text(I18n.t("多选"), fontSize = 12.sp) }
                 FilterChip(
                     selected = showSystem,
                     onClick = { onShowSystemChange(!showSystem) },
-                    label = { Text("显示系统应用", fontSize = 12.sp) },
+                    label = { Text(I18n.t("显示系统应用"), fontSize = 12.sp) },
                     shape = RoundedCornerShape(50),
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -166,7 +168,7 @@ fun AppsScreen(
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (selected.isEmpty()) "请选择要共享的应用" else "一键共享 ${selected.size} 个应用",
+                        if (selected.isEmpty()) I18n.t("请选择要共享的应用") else I18n.t("一键共享 %s 个应用", selected.size),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -178,7 +180,7 @@ fun AppsScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(strokeWidth = 3.dp)
                     Spacer(Modifier.height(12.dp))
-                    Text("正在读取已安装应用…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(I18n.t("正在读取已安装应用…"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else {
@@ -208,7 +210,7 @@ fun AppsScreen(
                         )
                     }
                     if (filtered.isEmpty()) {
-                        item { EmptyCard(Icons.Rounded.Search, "没有匹配的应用", "下拉刷新或换个关键词试试") }
+                        item { EmptyCard(Icons.Rounded.Search, I18n.t("没有匹配的应用"), I18n.t("下拉刷新或换个关键词试试")) }
                     }
                 }
             }
@@ -273,11 +275,11 @@ fun AppRow(
                 )
                 if (app.hasSplits) {
                     Spacer(Modifier.width(5.dp))
-                    Tag("分包")
+                    Tag(I18n.t("分包"))
                 }
                 if (app.isSystem) {
                     Spacer(Modifier.width(5.dp))
-                    Tag("系统")
+                    Tag(I18n.t("系统"))
                 }
             }
         }

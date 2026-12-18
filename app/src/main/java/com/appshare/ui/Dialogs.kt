@@ -1,5 +1,7 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,12 +97,12 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (pinStage) "未知设备请求共享" else "收到共享请求",
+                            if (pinStage) I18n.t("未知设备请求共享") else I18n.t("收到共享请求"),
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "来自 ${payload.fromName}" + if (payload.fromModel.isBlank()) "" else " · ${payload.fromModel}",
+                            I18n.t("来自 %s", payload.fromName) + if (payload.fromModel.isBlank()) "" else " · ${payload.fromModel}",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -144,14 +146,14 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                                     buildString {
                                         when (item.kind) {
                                             "app" -> {
-                                                append("应用")
+                                                append(I18n.t("应用"))
                                                 if (!item.versionName.isNullOrBlank()) append(" v${item.versionName}")
                                                 append(" · ")
                                                 append(formatSize(item.size))
                                             }
                                             "text" -> {
                                                 val body = item.text.orEmpty()
-                                                append("文本 · ${body.length} 字")
+                                                append(I18n.t("文本 · %s 字", body.length))
                                                 val preview = textPreview(body, 24)
                                                 if (preview.isNotEmpty()) append(" · $preview")
                                             }
@@ -168,7 +170,7 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                     }
                     if (payload.items.size > 4) {
                         Text(
-                            "… 等共 ${payload.items.size} 项",
+                            I18n.t("… 等共 %s 项", payload.items.size),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -181,7 +183,7 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            "PIN 验证码",
+                            I18n.t("PIN 验证码"),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -204,7 +206,7 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "请让发送方在手机上输入此 PIN\n验证通过后再由你确认是否接收",
+                            I18n.t("请让发送方在手机上输入此 PIN\n验证通过后再由你确认是否接收"),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -218,16 +220,16 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                             append(
                                 when {
                                     payload.items.any { it.kind == "app" } ->
-                                        "同意后将自动接收并安装应用，整个流程无需其他操作。"
+                                        I18n.t("同意后将自动接收并安装应用，整个流程无需其他操作。")
                                     payload.items.all { it.kind == "text" } ->
-                                        "同意后将接收文本并保存到文件记录，可随时复制。"
+                                        I18n.t("同意后将接收文本并保存到文件记录，可随时复制。")
                                     payload.items.any { it.kind == "text" } ->
-                                        "同意后文件将保存到 下载/appShare，文本会保存到文件记录。"
-                                    else -> "同意后将自动接收文件并保存到 下载/appShare。"
+                                        I18n.t("同意后文件将保存到 下载/appShare，文本会保存到文件记录。")
+                                    else -> I18n.t("同意后将自动接收文件并保存到 下载/appShare。")
                                 }
                             )
                             if (!prompt.trusted) {
-                                append("\nPIN 验证已通过：选择「信任并接收」后该设备下次共享免 PIN，可随时在共享页「信任设备」中移除。")
+                                append(I18n.t("\nPIN 验证已通过：选择「信任并接收」后该设备下次共享免 PIN，可随时在共享页「信任设备」中移除。"))
                             }
                         },
                         fontSize = 12.sp,
@@ -237,8 +239,8 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                     if (payload.items.any { it.kind != "text" }) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            if (payload.enc) "文件传输已加密 · AES-256-GCM"
-                            else "文件传输未加密（对方版本较旧）",
+                            if (payload.enc) I18n.t("文件传输已加密 · AES-256-GCM")
+                            else I18n.t("文件传输未加密（对方版本较旧）"),
                             fontSize = 11.sp,
                             color = if (payload.enc) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.error
@@ -253,7 +255,7 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text("拒绝")
+                            Text(I18n.t("拒绝"))
                         }
                     }
                     prompt.trusted -> {
@@ -263,14 +265,14 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                                 modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Text("拒绝")
+                                Text(I18n.t("拒绝"))
                             }
                             Button(
                                 onClick = { onAccept(false) },
                                 modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Text("同意并接收", fontWeight = FontWeight.SemiBold)
+                                Text(I18n.t("同意并接收"), fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -281,7 +283,7 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                                 modifier = Modifier.fillMaxWidth().height(48.dp),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Text("信任并接收", fontWeight = FontWeight.SemiBold)
+                                Text(I18n.t("信任并接收"), fontWeight = FontWeight.SemiBold)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 OutlinedButton(
@@ -289,14 +291,14 @@ fun IncomingShareDialog(prompt: IncomingPrompt, onAccept: (Boolean) -> Unit, onD
                                     modifier = Modifier.weight(1f).height(46.dp),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
-                                    Text("拒绝")
+                                    Text(I18n.t("拒绝"))
                                 }
                                 OutlinedButton(
                                     onClick = { onAccept(false) },
                                     modifier = Modifier.weight(1f).height(46.dp),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
-                                    Text("仅本次接收")
+                                    Text(I18n.t("仅本次接收"))
                                 }
                             }
                         }
@@ -312,11 +314,11 @@ fun PinPromptDialog(prompt: PinPrompt, onSubmit: (String) -> Unit, onCancel: () 
     var pin by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("PIN 验证", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        title = { Text(I18n.t("PIN 验证"), fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
             Column {
                 Text(
-                    "${prompt.peerName} 首次向您共享，请输入对方屏幕上显示的 4 位 PIN",
+                    I18n.t("%s 首次向您共享，请输入对方屏幕上显示的 4 位 PIN", prompt.peerName),
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 19.sp
@@ -324,7 +326,7 @@ fun PinPromptDialog(prompt: PinPrompt, onSubmit: (String) -> Unit, onCancel: () 
                 if (prompt.wrong && pin.isEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "PIN 不正确，请重新输入",
+                        I18n.t("PIN 不正确，请重新输入"),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -334,7 +336,7 @@ fun PinPromptDialog(prompt: PinPrompt, onSubmit: (String) -> Unit, onCancel: () 
                     value = pin,
                     onValueChange = { v -> pin = v.filter { it.isDigit() }.take(4) },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("4 位数字 PIN", fontSize = 14.sp) },
+                    placeholder = { Text(I18n.t("4 位数字 PIN"), fontSize = 14.sp) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     textStyle = LocalTextStyle.current.copy(fontSize = 22.sp, letterSpacing = 8.sp),
@@ -346,9 +348,9 @@ fun PinPromptDialog(prompt: PinPrompt, onSubmit: (String) -> Unit, onCancel: () 
             TextButton(
                 onClick = { onSubmit(pin) },
                 enabled = pin.length == 4
-            ) { Text("验证") }
+            ) { Text(I18n.t("验证")) }
         },
-        dismissButton = { TextButton(onClick = onCancel) { Text("取消") } }
+        dismissButton = { TextButton(onClick = onCancel) { Text(I18n.t("取消")) } }
     )
 }
 
@@ -361,17 +363,17 @@ fun TrustedDevicesDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth().padding(22.dp)) {
-                Text("信任设备", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(I18n.t("信任设备"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "通过 PIN 验证并信任的设备，下次共享无需再输入 PIN",
+                    I18n.t("通过 PIN 验证并信任的设备，下次共享无需再输入 PIN"),
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(14.dp))
                 if (devices.isEmpty()) {
                     Text(
-                        "还没有信任设备\n未知设备首次共享时选择「信任并接收」即可加入",
+                        I18n.t("还没有信任设备\n未知设备首次共享时选择「信任并接收」即可加入"),
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -403,7 +405,7 @@ fun TrustedDevicesDialog(
                                     Text(
                                         buildString {
                                             if (d.model.isNotBlank()) append("${d.model} · ")
-                                            append("添加于 ${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(d.addedAt))}")
+                                            append(I18n.t("添加于 %s", SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(d.addedAt))))
                                         },
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -414,7 +416,7 @@ fun TrustedDevicesDialog(
                                 IconButton(onClick = { onRemove(d) }, modifier = Modifier.size(36.dp)) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
-                                        contentDescription = "移除 ${d.name}",
+                                        contentDescription = I18n.t("移除 %s", d.name),
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -429,7 +431,7 @@ fun TrustedDevicesDialog(
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("关闭")
+                    Text(I18n.t("关闭"))
                 }
             }
         }
@@ -441,11 +443,11 @@ fun SendTextDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("发送文本", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        title = { Text(I18n.t("发送文本"), fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
             Column {
                 Text(
-                    "对方同意后会直接出现在「文件」页，可长按选择或一键复制",
+                    I18n.t("对方同意后会直接出现在「文件」页，可长按选择或一键复制"),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -454,9 +456,9 @@ fun SendTextDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
                     value = text,
                     onValueChange = { text = it.take(20000) },
                     modifier = Modifier.fillMaxWidth().height(150.dp),
-                    placeholder = { Text("输入要发送的文本…", fontSize = 14.sp) },
+                    placeholder = { Text(I18n.t("输入要发送的文本…"), fontSize = 14.sp) },
                     supportingText = if (text.isNotEmpty()) {
-                        { Text("${text.length} 字", fontSize = 11.sp) }
+                        { Text(I18n.t("%s 字", text.length), fontSize = 11.sp) }
                     } else null
                 )
             }
@@ -465,9 +467,9 @@ fun SendTextDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
             TextButton(
                 onClick = { onSend(text.trim()) },
                 enabled = text.isNotBlank()
-            ) { Text("选择设备") }
+            ) { Text(I18n.t("选择设备")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(I18n.t("取消")) } }
     )
 }
 
@@ -478,7 +480,7 @@ fun SendingDialog(title: String, items: List<OutgoingRequest>, onDismiss: () -> 
         Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth().padding(22.dp)) {
                 Text(
-                    if (allDone) "发送结果" else "正在共享",
+                    if (allDone) I18n.t("发送结果") else I18n.t("正在共享"),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -497,7 +499,7 @@ fun SendingDialog(title: String, items: List<OutgoingRequest>, onDismiss: () -> 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("正在提取应用并发送…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(I18n.t("正在提取应用并发送…"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -514,10 +516,10 @@ fun SendingDialog(title: String, items: List<OutgoingRequest>, onDismiss: () -> 
                                 OutgoingStatus.REJECTED, OutgoingStatus.FAILED -> MaterialTheme.colorScheme.error
                             }
                             val label = when (item.status) {
-                                OutgoingStatus.PENDING -> "等待对方确认…"
-                                OutgoingStatus.ACCEPTED -> "对方已接受"
-                                OutgoingStatus.REJECTED -> "对方已拒绝"
-                                OutgoingStatus.FAILED -> "发送失败"
+                                OutgoingStatus.PENDING -> I18n.t("等待对方确认…")
+                                OutgoingStatus.ACCEPTED -> I18n.t("对方已接受")
+                                OutgoingStatus.REJECTED -> I18n.t("对方已拒绝")
+                                OutgoingStatus.FAILED -> I18n.t("发送失败")
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
@@ -542,7 +544,7 @@ fun SendingDialog(title: String, items: List<OutgoingRequest>, onDismiss: () -> 
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("收起")
+                    Text(I18n.t("收起"))
                 }
             }
         }
@@ -556,11 +558,11 @@ fun AddPeerDialog(onDismiss: () -> Unit, onAdd: (String, Int) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("手动添加设备", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        title = { Text(I18n.t("手动添加设备"), fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
             Column {
                 Text(
-                    "输入对方「共享」页面显示的本机地址与端口",
+                    I18n.t("输入对方「共享」页面显示的本机地址与端口"),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -568,7 +570,7 @@ fun AddPeerDialog(onDismiss: () -> Unit, onAdd: (String, Int) -> Unit) {
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it.trim() },
-                    label = { Text("IP 地址") },
+                    label = { Text(I18n.t("IP 地址")) },
                     placeholder = { Text("192.168.1.20") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -577,7 +579,7 @@ fun AddPeerDialog(onDismiss: () -> Unit, onAdd: (String, Int) -> Unit) {
                 OutlinedTextField(
                     value = port,
                     onValueChange = { input -> port = input.filter { it.isDigit() } },
-                    label = { Text("端口") },
+                    label = { Text(I18n.t("端口")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -590,9 +592,9 @@ fun AddPeerDialog(onDismiss: () -> Unit, onAdd: (String, Int) -> Unit) {
                     if (host.isNotBlank()) onAdd(host, p)
                 },
                 enabled = host.isNotBlank()
-            ) { Text("连接") }
+            ) { Text(I18n.t("连接")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(I18n.t("取消")) } }
     )
 }
 
@@ -602,17 +604,17 @@ fun RenameDeviceDialog(current: String, onDismiss: () -> Unit, onConfirm: (Strin
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("设备名称", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        title = { Text(I18n.t("设备名称"), fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
             Column {
-                Text("附近设备看到的名字", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(I18n.t("附近设备看到的名字"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("例如：我的 nova8") }
+                    placeholder = { Text(I18n.t("例如：我的 nova8")) }
                 )
             }
         },
@@ -620,9 +622,9 @@ fun RenameDeviceDialog(current: String, onDismiss: () -> Unit, onConfirm: (Strin
             TextButton(
                 onClick = { if (name.isNotBlank()) onConfirm(name.trim()) },
                 enabled = name.isNotBlank()
-            ) { Text("保存") }
+            ) { Text(I18n.t("保存")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(I18n.t("取消")) } }
     )
 }
 
@@ -639,7 +641,7 @@ fun ExportResultDialog(name: String, path: String, onDismiss: () -> Unit) {
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("提取完成", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(I18n.t("提取完成"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -660,7 +662,7 @@ fun ExportResultDialog(name: String, path: String, onDismiss: () -> Unit) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "可在 文件管理 中进入 Android/data/com.appshare/files/extracted 查看",
+                    I18n.t("可在 文件管理 中进入 Android/data/com.appshare/files/extracted 查看"),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 16.sp
@@ -671,7 +673,7 @@ fun ExportResultDialog(name: String, path: String, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("好的")
+                    Text(I18n.t("好的"))
                 }
             }
         }
@@ -707,7 +709,7 @@ fun ObbInstallDialog(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("检测到 OBB 数据包", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(I18n.t("检测到 OBB 数据包"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text(
                             prompt.appLabel?.let { "$it · ${prompt.fileName}" } ?: prompt.fileName,
                             fontSize = 11.sp,
@@ -719,7 +721,7 @@ fun ObbInstallDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "OBB 是应用的大型资源数据。只安装 APK 而不写入 OBB，应用可能黑屏、闪退或卡在资源下载。",
+                    I18n.t("OBB 是应用的大型资源数据。只安装 APK 而不写入 OBB，应用可能黑屏、闪退或卡在资源下载。"),
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -751,14 +753,14 @@ fun ObbInstallDialog(
                     }
                     if (prompt.files.size > 3) {
                         Text(
-                            "… 等共 ${prompt.files.size} 个文件",
+                            I18n.t("… 等共 %s 个文件", prompt.files.size),
                             fontSize = 10.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "共 ${formatSize(prompt.totalBytes)} · 写入 /sdcard/Android/obb/${prompt.packages.first()}/",
+                        I18n.t("共 %s · 写入 /sdcard/Android/obb/%s/", formatSize(prompt.totalBytes), prompt.packages.first()),
                         fontSize = 10.5.sp,
                         lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -782,7 +784,7 @@ fun ObbInstallDialog(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "写入 Android/obb 需要「所有文件访问权限」。点下方去授权，开启后返回即可继续。",
+                            I18n.t("写入 Android/obb 需要「所有文件访问权限」。点下方去授权，开启后返回即可继续。"),
                             fontSize = 11.sp,
                             lineHeight = 15.sp,
                             color = MaterialTheme.colorScheme.tertiary,
@@ -797,7 +799,7 @@ fun ObbInstallDialog(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("安装 APK + OBB（推荐）", fontWeight = FontWeight.SemiBold)
+                        Text(I18n.t("安装 APK + OBB（推荐）"), fontWeight = FontWeight.SemiBold)
                     }
                 } else {
                     Button(
@@ -805,7 +807,7 @@ fun ObbInstallDialog(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("去授权：所有文件访问权限", fontWeight = FontWeight.SemiBold)
+                        Text(I18n.t("去授权：所有文件访问权限"), fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -814,11 +816,11 @@ fun ObbInstallDialog(
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("仅安装 APK（可能无法运行）", fontSize = 12.5.sp)
+                    Text(I18n.t("仅安装 APK（可能无法运行）"), fontSize = 12.5.sp)
                 }
                 Spacer(Modifier.height(2.dp))
                 TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
-                    Text("取消安装")
+                    Text(I18n.t("取消安装"))
                 }
             }
         }
@@ -830,16 +832,16 @@ fun InstallPermissionDialog(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("需要安装权限", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        title = { Text(I18n.t("需要安装权限"), fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
             Text(
-                "appShare 需要「安装未知应用」权限才能安装 APK / APKS。请在设置中允许，返回后将自动继续安装。",
+                I18n.t("appShare 需要「安装未知应用」权限才能安装 APK / APKS。请在设置中允许，返回后将自动继续安装。"),
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         },
-        confirmButton = { TextButton(onClick = onOpenSettings) { Text("去设置") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        confirmButton = { TextButton(onClick = onOpenSettings) { Text(I18n.t("去设置")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(I18n.t("取消")) } }
     )
 }

@@ -1,5 +1,7 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
@@ -80,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.appshare.MainActivity
 import androidx.core.content.ContextCompat
 import com.appshare.model.FileTransferState
 import com.appshare.model.Peer
@@ -128,6 +134,11 @@ fun ShareScreen(
     onP2pDisconnect: () -> Unit,
     onCancelSessionFile: (String, String) -> Unit,
     onCancelSessionAll: (String) -> Unit,
+    wide: Boolean = false,
+    running: Boolean = true,
+    onStartService: () -> Unit = {},
+    pendingAction: String? = null,
+    onActionHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var nearbyRefreshing by remember { mutableStateOf(false) }
@@ -138,7 +149,7 @@ fun ShareScreen(
         if (granted) {
             showScanner = true
         } else {
-            Toast.makeText(context, "需要相机权限才能扫码", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, I18n.t("需要相机权限才能扫码"), Toast.LENGTH_SHORT).show()
         }
     }
     val openScanner = {
@@ -170,7 +181,7 @@ fun ShareScreen(
             onP2pDiscover()
         } else {
             showP2p = true
-            Toast.makeText(context, "需要授予权限才能搜索 WLAN 直连设备", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, I18n.t("需要授予权限才能搜索 WLAN 直连设备"), Toast.LENGTH_SHORT).show()
         }
     }
     val openP2p = {
@@ -219,9 +230,9 @@ fun ShareScreen(
         try {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-            Toast.makeText(context, "已复制$label", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, I18n.t("已复制%s", label), Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
-            Toast.makeText(context, "复制失败", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, I18n.t("复制失败"), Toast.LENGTH_SHORT).show()
         }
     }
     LaunchedEffect(Unit) {
@@ -236,28 +247,38 @@ fun ShareScreen(
             nearbyRefreshing = false
         }
     }
+    LaunchedEffect(pendingAction) {
+        when (pendingAction) {
+            MainActivity.SHORTCUT_OPEN_WEB -> {
+                showMyQr = true
+                onActionHandled()
+            }
+            MainActivity.SHORTCUT_WIFI_DIRECT -> {
+                openP2p()
+                onActionHandled()
+            }
+        }
+    }
     val activeSessions = sessions.filter {
         it.status == SessionStatus.WAITING || it.status == SessionStatus.TRANSFERRING
     }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
-            ServiceCard(
-                port = serverPort,
-                peerCount = peers.size,
-                ips = ips,
-                onShowQr = { showMyQr = true },
-                onScan = { openScanner() },
-                trustedCount = trustedDevices.size,
-                onShowTrusted = { showTrusted = true },
-                onWifiDirect = { openP2p() }
-            )
-        }
+    val serviceCard: @Composable () -> Unit = {
+        ServiceCard(
+            port = serverPort,
+            running = running,
+            onStartService = onStartService,
+            peerCount = peers.size,
+            ips = ips,
+            onShowQr = { showMyQr = true },
+            onScan = { openScanner() },
+            trustedCount = trustedDevices.size,
+            onShowTrusted = { showTrusted = true },
+            onWifiDirect = { openP2p() }
+        )
+    }
+    val leftItems: LazyListScope.() -> Unit = {
         if (activeSessions.isNotEmpty()) {
-            item { SectionHeader("传输中", count = activeSessions.size) }
+            item { SectionHeader(I18n.t("传输中"), count = activeSessions.size) }
             items(activeSessions, key = { it.id }) { s ->
                 SessionCard(
                     session = s,
@@ -267,15 +288,15 @@ fun ShareScreen(
             }
         }
         item {
-            SectionHeader("共享文件", action = {
+            SectionHeader(I18n.t("共享文件"), action = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onSendText) {
                         Icon(Icons.Rounded.Notes, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Text("发送文本", fontSize = 13.sp)
+                        Text(I18n.t("发送文本"), fontSize = 13.sp)
                     }
                     TextButton(onClick = onAddFiles) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("添加文件", fontSize = 13.sp)
+                        Text(I18n.t("添加文件"), fontSize = 13.sp)
                     }
                 }
             })
@@ -284,8 +305,8 @@ fun ShareScreen(
             item {
                 EmptyCard(
                     Icons.Rounded.FolderOpen,
-                    "还没有共享文件",
-                    "添加任意文件（文档、图片、视频、安装包…）\n即可通过局域网共享给其他 appShare 用户"
+                    I18n.t("还没有共享文件"),
+                    I18n.t("添加任意文件（文档、图片、视频、安装包…）\n即可通过局域网共享给其他 appShare 用户")
                 )
             }
         } else {
@@ -294,10 +315,10 @@ fun ShareScreen(
             }
         }
         item {
-            SectionHeader("分享箱", action = {
+            SectionHeader(I18n.t("分享箱"), action = {
                 TextButton(onClick = { boxPicker.launch(arrayOf("*/*")) }) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("新建分享箱", fontSize = 13.sp)
+                    Text(I18n.t("新建分享箱"), fontSize = 13.sp)
                 }
             })
         }
@@ -305,8 +326,8 @@ fun ShareScreen(
             item {
                 EmptyCard(
                     Icons.Rounded.Inbox,
-                    "还没有分享箱",
-                    "把文件放进分享箱并生成 6 位取件码\n电脑或手机浏览器打开本机地址输入取件码即可下载"
+                    I18n.t("还没有分享箱"),
+                    I18n.t("把文件放进分享箱并生成 6 位取件码\n电脑或手机浏览器打开本机地址输入取件码即可下载")
                 )
             }
         } else {
@@ -314,19 +335,21 @@ fun ShareScreen(
                 ShareBoxCard(
                     box = b,
                     now = boxTick,
-                    onCopy = { copyText("取件码", b.code.chunked(3).joinToString(" ")) },
+                    onCopy = { copyText(I18n.t("取件码"), b.code.chunked(3).joinToString(" ")) },
                     onCopyLink = {
                         val url = boxUrl(b)
-                        if (url != null) copyText("取件链接", url)
-                        else Toast.makeText(context, "未连接 Wi-Fi，无法生成取件链接", Toast.LENGTH_SHORT).show()
+                        if (url != null) copyText(I18n.t("取件链接"), url)
+                        else Toast.makeText(context, I18n.t("未连接 Wi-Fi，无法生成取件链接"), Toast.LENGTH_SHORT).show()
                     },
                     onShowQr = { qrBox = b },
                     onRemove = { onRemoveBox(b.id) }
                 )
             }
         }
+    }
+    val rightItems: LazyListScope.() -> Unit = {
         item {
-            SectionHeader("附近设备", action = {
+            SectionHeader(I18n.t("附近设备"), action = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
                         onClick = {
@@ -342,11 +365,11 @@ fun ShareScreen(
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                         }
                         Spacer(Modifier.width(3.dp))
-                        Text("刷新", fontSize = 13.sp)
+                        Text(I18n.t("刷新"), fontSize = 13.sp)
                     }
                     TextButton(onClick = onAddManualPeer) {
                         Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("手动连接", fontSize = 13.sp)
+                        Text(I18n.t("手动连接"), fontSize = 13.sp)
                     }
                 }
             })
@@ -355,8 +378,8 @@ fun ShareScreen(
             item {
                 EmptyCard(
                     Icons.Rounded.Wifi,
-                    if (nearbyRefreshing) "正在搜索附近设备…" else "未发现附近设备",
-                    "请确保两台设备连接同一 Wi-Fi\n且对方已打开 appShare，然后点上方「刷新」重试"
+                    if (nearbyRefreshing) I18n.t("正在搜索附近设备…") else I18n.t("未发现附近设备"),
+                    I18n.t("请确保两台设备连接同一 Wi-Fi\n且对方已打开 appShare，然后点上方「刷新」重试")
                 )
             }
         } else {
@@ -364,7 +387,42 @@ fun ShareScreen(
                 PeerRow(p) { onSendFilesToPeer(p) }
             }
         }
-        item { Spacer(Modifier.height(8.dp)) }
+    }
+    if (wide) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+                serviceCard()
+            }
+            Row(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    leftItems()
+                    item { Spacer(Modifier.height(4.dp)) }
+                }
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    contentPadding = PaddingValues(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rightItems()
+                    item { Spacer(Modifier.height(4.dp)) }
+                }
+            }
+        }
+    } else {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item { serviceCard() }
+            leftItems()
+            rightItems()
+            item { Spacer(Modifier.height(8.dp)) }
+        }
     }
 
     if (showMyQr) {
@@ -385,7 +443,7 @@ fun ShareScreen(
     }
     if (pendingBoxUris.isNotEmpty()) {
         val names = remember(pendingBoxUris) {
-            pendingBoxUris.map { uri -> queryDisplayName(context, uri) ?: "文件" }
+            pendingBoxUris.map { uri -> queryDisplayName(context, uri) ?: I18n.t("文件") }
         }
         CreateBoxDialog(
             fileNames = names,
@@ -426,7 +484,7 @@ fun ShareScreen(
             onDecoded = { raw ->
                 val peer = QrCodec.parse(raw)
                 if (peer == null) {
-                    Toast.makeText(context, "不是 appShare 连接二维码", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, I18n.t("不是 appShare 连接二维码"), Toast.LENGTH_SHORT).show()
                     false
                 } else {
                     showScanner = false
@@ -455,10 +513,10 @@ private fun MyQrDialog(
                 Modifier.fillMaxWidth().padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("我的连接二维码", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(I18n.t("我的连接二维码"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "$deviceName · 局域网互传",
+                    I18n.t("%s · 局域网互传", deviceName),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -475,12 +533,12 @@ private fun MyQrDialog(
                     if (qr != null) {
                         Image(
                             bitmap = qr,
-                            contentDescription = "连接二维码",
+                            contentDescription = I18n.t("连接二维码"),
                             modifier = Modifier.size(232.dp)
                         )
                     } else {
                         Text(
-                            "未连接 Wi-Fi，无法生成二维码",
+                            I18n.t("未连接 Wi-Fi，无法生成二维码"),
                             color = Color.Black,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(horizontal = 24.dp, vertical = 40.dp)
@@ -489,13 +547,13 @@ private fun MyQrDialog(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    if (host != null && port > 0) "本机地址  $host:$port" else "请先连接 Wi-Fi 或热点",
+                    if (host != null && port > 0) I18n.t("本机地址  %s:%s", host, port) else I18n.t("请先连接 Wi-Fi 或热点"),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "让对方打开 appShare →「共享」→「扫码连接」\n扫描此二维码即可直接添加本机",
+                    I18n.t("让对方打开 appShare →「共享」→「扫码连接」\n扫描此二维码即可直接添加本机"),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -507,7 +565,7 @@ private fun MyQrDialog(
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("关闭")
+                    Text(I18n.t("关闭"))
                 }
             }
         }
@@ -557,20 +615,20 @@ private fun SessionCard(
                 )
                 Text(
                     buildString {
-                        append(if (outgoing) "目标设备：" else "来源设备：")
+                        append(if (outgoing) I18n.t("目标设备：") else I18n.t("来源设备："))
                         append(session.peerName)
                         if (session.files.any { it.kind != "text" }) {
-                            append(if (session.encrypted) " · 已加密" else " · 未加密")
+                            append(if (session.encrypted) I18n.t(" · 已加密") else I18n.t(" · 未加密"))
                         }
                         append(" · ")
                         append(
                             when (session.status) {
-                                SessionStatus.WAITING -> "等待对方确认…"
-                                SessionStatus.TRANSFERRING -> "传输中"
-                                SessionStatus.COMPLETED -> "已完成"
-                                SessionStatus.CANCELLED -> "已取消"
-                                SessionStatus.REJECTED -> session.message ?: "对方已拒绝"
-                                SessionStatus.FAILED -> session.message ?: "传输失败"
+                                SessionStatus.WAITING -> I18n.t("等待对方确认…")
+                                SessionStatus.TRANSFERRING -> I18n.t("传输中")
+                                SessionStatus.COMPLETED -> I18n.t("已完成")
+                                SessionStatus.CANCELLED -> I18n.t("已取消")
+                                SessionStatus.REJECTED -> session.message ?: I18n.t("对方已拒绝")
+                                SessionStatus.FAILED -> session.message ?: I18n.t("传输失败")
                             }
                         )
                         if (session.status == SessionStatus.TRANSFERRING) {
@@ -585,7 +643,7 @@ private fun SessionCard(
                 )
             }
             TextButton(onClick = onCancelAll) {
-                Text("全部取消", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                Text(I18n.t("全部取消"), fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -606,11 +664,11 @@ private fun SessionFileRow(f: SessionFile, onCancel: () -> Unit) {
     }
     val pct = (progress * 100).toInt()
     val statusText = when (f.state) {
-        FileTransferState.PENDING -> "等待中"
+        FileTransferState.PENDING -> I18n.t("等待中")
         FileTransferState.TRANSFERRING -> "$pct%"
-        FileTransferState.DONE -> "已完成 · ${formatSize(f.size)}"
-        FileTransferState.CANCELLED -> "已取消"
-        FileTransferState.FAILED -> "失败"
+        FileTransferState.DONE -> I18n.t("已完成 · %s", formatSize(f.size))
+        FileTransferState.CANCELLED -> I18n.t("已取消")
+        FileTransferState.FAILED -> I18n.t("失败")
     }
     val barColor = when (f.state) {
         FileTransferState.DONE -> SuccessGreen
@@ -669,7 +727,7 @@ private fun SessionFileRow(f: SessionFile, onCancel: () -> Unit) {
             IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
                 Icon(
                     Icons.Rounded.Close,
-                    contentDescription = "取消 ${f.name}",
+                    contentDescription = I18n.t("取消 %s", f.name),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(17.dp)
                 )
@@ -683,6 +741,8 @@ private fun SessionFileRow(f: SessionFile, onCancel: () -> Unit) {
 @Composable
 private fun ServiceCard(
     port: Int,
+    running: Boolean,
+    onStartService: () -> Unit,
     peerCount: Int,
     ips: List<String>,
     onShowQr: () -> Unit,
@@ -700,10 +760,12 @@ private fun ServiceCard(
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("局域网共享服务", color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp)
+                    Text(I18n.t("局域网共享服务"), color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        if (port > 0) "运行中 · 端口 $port" else "正在启动…",
+                        if (!running) I18n.t("已停止")
+                        else if (port > 0) I18n.t("运行中 · 端口 %s", port)
+                        else I18n.t("正在启动…"),
                         color = Color.White,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
@@ -716,30 +778,56 @@ private fun ServiceCard(
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF4ADE80)))
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(if (running) 0xFF4ADE80 else 0xFFCBD5E1)))
                     Spacer(Modifier.width(6.dp))
-                    Text("在线", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(if (running) I18n.t("在线") else I18n.t("离线"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text(
-                "本机地址  ${ips.firstOrNull() ?: "-"}${if (port > 0) ":$port" else ""}",
-                color = Color.White.copy(alpha = 0.9f),
-                fontSize = 12.sp
-            )
-            if (port > 0 && ips.firstOrNull() != null) {
+            if (running) {
                 Text(
-                    "电脑浏览器打开 http://${ips.first()}:$port 可互传文件",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 11.sp
+                    I18n.t("本机地址  %s%s", ips.firstOrNull() ?: "-", if (port > 0) ":$port" else ""),
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 12.sp
                 )
+                if (port > 0 && ips.firstOrNull() != null) {
+                    Text(
+                        I18n.t("电脑浏览器打开 http://%s:%s 可互传文件", ips.first(), port),
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 11.sp
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    I18n.t("已发现 %s 台附近设备 · 支持任意文件互传", peerCount),
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 12.sp
+                )
+            } else {
+                Text(
+                    I18n.t("局域网共享已关闭，可在下拉快捷设置中打开 appShare 磁贴开启"),
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.22f))
+                        .clickable { onStartService() }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.PowerSettingsNew,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(I18n.t("开启共享"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "已发现 $peerCount 台附近设备 · 支持任意文件互传",
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = 12.sp
-            )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -757,7 +845,7 @@ private fun ServiceCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("我的二维码", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(I18n.t("我的二维码"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
                 Row(
                     Modifier
@@ -774,7 +862,7 @@ private fun ServiceCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("扫码连接", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(I18n.t("扫码连接"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -795,7 +883,7 @@ private fun ServiceCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        if (trustedCount > 0) "信任设备 $trustedCount" else "信任设备",
+                        if (trustedCount > 0) I18n.t("信任设备 %s", trustedCount) else I18n.t("信任设备"),
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -816,7 +904,7 @@ private fun ServiceCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("WLAN 直连", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(I18n.t("WLAN 直连"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -845,10 +933,10 @@ private fun SharedFileRow(file: SharedFile, onShare: () -> Unit, onRemove: () ->
             )
         }
         IconButton(onClick = onShare, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.Rounded.Share, contentDescription = "共享给附近设备", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Share, contentDescription = I18n.t("共享给附近设备"), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         }
         IconButton(onClick = onRemove, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = I18n.t("移除"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -911,7 +999,7 @@ private fun PeerRow(peer: Peer, onSend: () -> Unit) {
         ) {
             Icon(Icons.Rounded.Send, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(4.dp))
-            Text("发送文件", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+            Text(I18n.t("发送文件"), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
         }
     }
 }

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="send_text"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_text"
+        android:shortcutShortLabel="@string/shortcut_send_text"
+        android:shortcutLongLabel="@string/shortcut_send_text_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.appshare"
+            android:targetClass="com.appshare.MainActivity">
+            <extra
+                android:name="com.appshare.extra.SHORTCUT"
+                android:value="send_text" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="open_web"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_web"
+        android:shortcutShortLabel="@string/shortcut_open_web"
+        android:shortcutLongLabel="@string/shortcut_open_web_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.appshare"
+            android:targetClass="com.appshare.MainActivity">
+            <extra
+                android:name="com.appshare.extra.SHORTCUT"
+                android:value="open_web" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="wifi_direct"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_wifi"
+        android:shortcutShortLabel="@string/shortcut_wifi_direct"
+        android:shortcutLongLabel="@string/shortcut_wifi_direct_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.appshare"
+            android:targetClass="com.appshare.MainActivity">
+            <extra
+                android:name="com.appshare.extra.SHORTCUT"
+                android:value="wifi_direct" />
+        </intent>
+    </shortcut>
+</shortcuts>

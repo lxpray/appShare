@@ -1,5 +1,7 @@
 package com.appshare.util
 
+
+import com.appshare.I18n
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -34,19 +36,19 @@ object Notifier {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_SERVICE, "局域网共享", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "保持局域网共享服务运行"
+                NotificationChannel(CHANNEL_SERVICE, I18n.t("局域网共享"), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = I18n.t("保持局域网共享服务运行")
                     setShowBadge(false)
                 }
             )
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_GENERAL, "共享与安装", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "收到共享请求、安装结果通知"
+                NotificationChannel(CHANNEL_GENERAL, I18n.t("共享与安装"), NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = I18n.t("收到共享请求、安装结果通知")
                 }
             )
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_TRANSFER, "传输进度", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "文件传输进度与取消操作"
+                NotificationChannel(CHANNEL_TRANSFER, I18n.t("传输进度"), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = I18n.t("文件传输进度与取消操作")
                     setShowBadge(false)
                     setSound(null, null)
                 }
@@ -65,8 +67,8 @@ object Notifier {
         )
         return NotificationCompat.Builder(context, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_share)
-            .setContentTitle("appShare 局域网共享运行中")
-            .setContentText("附近设备可以发现并向您共享应用与文件")
+            .setContentTitle(I18n.t("appShare 局域网共享运行中"))
+            .setContentText(I18n.t("附近设备可以发现并向您共享应用与文件"))
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pi)
@@ -78,7 +80,7 @@ object Notifier {
         val title = if (payload.items.size == 1) {
             payload.items[0].label ?: payload.items[0].name
         } else {
-            "${payload.items.size} 个文件"
+            I18n.t("%s 个文件", payload.items.size)
         }
         val pi = PendingIntent.getActivity(
             context, 101,
@@ -88,8 +90,8 @@ object Notifier {
         val n = NotificationCompat.Builder(context, CHANNEL_GENERAL)
             .setSmallIcon(R.drawable.ic_stat_share)
             .setContentTitle(
-                if (needPin) "未知设备 ${payload.fromName} 请求共享（需 PIN 验证）"
-                else "${payload.fromName} 想向您共享"
+                if (needPin) I18n.t("未知设备 %s 请求共享（需 PIN 验证）", payload.fromName)
+                else I18n.t("%s 想向您共享", payload.fromName)
             )
             .setContentText(title)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -138,13 +140,13 @@ object Notifier {
         val pct = if (total > 0) ((done * 100) / total).toInt().coerceIn(0, 100) else 0
         val single = active.singleOrNull()
         val title = when {
-            single == null -> "${active.size} 个传输进行中"
-            single.dir == TransferDir.OUTGOING -> "正在发送给 ${single.peerName}"
-            else -> "正在接收来自 ${single.peerName} 的文件"
+            single == null -> I18n.t("%s 个传输进行中", active.size)
+            single.dir == TransferDir.OUTGOING -> I18n.t("正在发送给 %s", single.peerName)
+            else -> I18n.t("正在接收来自 %s 的文件", single.peerName)
         }
         val text = when {
-            single == null -> "已完成 $pct% · ${formatSize(done)} / ${formatSize(total)}"
-            single.status == SessionStatus.WAITING -> "${single.title} · 等待对方确认…"
+            single == null -> I18n.t("已完成 %s%% · %s / %s", pct, formatSize(done), formatSize(total))
+            single.status == SessionStatus.WAITING -> I18n.t("%s · 等待对方确认…", single.title)
             else -> buildString {
                 append(single.title)
                 if (single.files.size > 1) {
@@ -173,7 +175,7 @@ object Notifier {
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pi)
-            .addAction(0, "全部取消", cancelPi)
+            .addAction(0, I18n.t("全部取消"), cancelPi)
         if (total > 0 && transferring) {
             builder.setProgress(100, pct, false)
         } else {

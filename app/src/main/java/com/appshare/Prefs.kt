@@ -22,7 +22,7 @@ class Prefs(context: Context) {
             sp.edit().putString("device_name", value.trim()).apply()
         }
 
-    private fun defaultName(): String = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android 设备"
+    private fun defaultName(): String = Build.MODEL?.takeIf { it.isNotBlank() } ?: I18n.t("Android 设备")
 
     // ---------------- 信任设备白名单 ----------------
 
@@ -38,7 +38,7 @@ class Prefs(context: Context) {
                 out.add(
                     TrustedDevice(
                         id = id,
-                        name = o.optString("name", "未知设备"),
+                        name = o.optString("name", I18n.t("未知设备")),
                         model = o.optString("model", ""),
                         addedAt = o.optLong("addedAt", 0L)
                     )
@@ -66,6 +66,13 @@ class Prefs(context: Context) {
     }
 
     fun isTrustedId(id: String): Boolean = id.isNotBlank() && loadTrusted().any { it.id == id }
+
+    /** 外观模式：0 跟随系统 1 浅色 2 深色 */
+    var themeMode: Int
+        get() = sp.getInt("theme_mode", 0)
+        set(value) {
+            sp.edit().putInt("theme_mode", value).apply()
+        }
 
     /** 接收端安装应用成功后是否自动删除安装包 */
     var autoDeleteAfterInstall: Boolean

@@ -1,5 +1,6 @@
 package com.appshare.util
 
+import com.appshare.I18n
 import java.net.URLConnection
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,9 +32,9 @@ fun formatEta(remainingBytes: Long, speedBps: Long): String {
     if (remainingBytes <= 0 || speedBps <= 0) return ""
     val sec = (remainingBytes.toDouble() / speedBps).coerceAtLeast(1.0).toLong()
     return when {
-        sec < 60 -> "剩 ${sec} 秒"
-        sec < 3600 -> "剩 ${sec / 60} 分 ${sec % 60} 秒"
-        else -> "剩 ${sec / 3600} 小时 ${(sec % 3600) / 60} 分"
+        sec < 60 -> I18n.t("剩 %s 秒", sec)
+        sec < 3600 -> I18n.t("剩 %s 分 %s 秒", sec / 60, sec % 60)
+        else -> I18n.t("剩 %s 小时 %s 分", sec / 3600, (sec % 3600) / 60)
     }
 }
 
@@ -50,9 +51,11 @@ fun guessMime(name: String): String {
 }
 
 /** 文件类型分类（文件页面筛选用） */
-enum class FileCategory(val label: String) {
+enum class FileCategory(private val labelKey: String) {
     ALL("全部"), PACKAGE("安装包"), DOCUMENT("文档"), IMAGE("图片"),
-    VIDEO("视频"), AUDIO("音频"), ARCHIVE("压缩包"), OTHER("其他"), TEXT("文本")
+    VIDEO("视频"), AUDIO("音频"), ARCHIVE("压缩包"), OTHER("其他"), TEXT("文本");
+
+    val label: String get() = I18n.t(labelKey)
 }
 
 private val PACKAGE_EXT = setOf("apk", "apks", "xapk", "apkm")

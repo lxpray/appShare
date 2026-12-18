@@ -1,5 +1,7 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -10,10 +12,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -27,9 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.appshare.App
+import com.appshare.MainActivity
 import com.appshare.data.AppItem
 import com.appshare.data.InstalledApps
 import com.appshare.install.ApkInstaller
@@ -96,6 +105,11 @@ fun AppRoot() {
     var obbCanWrite by remember { mutableStateOf(ObbInstaller.hasAccess(context)) }
     var peerForFiles by remember { mutableStateOf<Peer?>(null) }
     var deviceName by remember { mutableStateOf(app.prefs.deviceName) }
+    var showTheme by remember { mutableStateOf(false) }
+    var pendingShareAction by remember { mutableStateOf<String?>(null) }
+    val themeMode by app.themeMode.collectAsState()
+    val shortcut by app.shortcut.collectAsState()
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
 
     val peers by engine.peers.collectAsState()
     val sessions by engine.sessions.collectAsState()
@@ -112,8 +126,29 @@ fun AppRoot() {
     val autoDeleteInstall by engine.autoDeleteAfterInstall.collectAsState()
     val p2pState by engine.p2pState.collectAsState()
     val boxes by engine.boxes.collectAsState()
+    val running by engine.running.collectAsState()
     val ips = remember { NetUtils.netInfo().ips }
     val serverPort = engine.serverPort
+
+    LaunchedEffect(shortcut?.id) {
+        val s = shortcut ?: return@LaunchedEffect
+        when (s.type) {
+            MainActivity.SHORTCUT_SEND_TEXT -> {
+                tab = 1
+                showTextDialog = true
+                app.clearShortcut()
+            }
+            MainActivity.SHORTCUT_OPEN_WEB -> {
+                tab = 1
+                pendingShareAction = MainActivity.SHORTCUT_OPEN_WEB
+            }
+            MainActivity.SHORTCUT_WIFI_DIRECT -> {
+                tab = 1
+                pendingShareAction = MainActivity.SHORTCUT_WIFI_DIRECT
+            }
+            else -> app.clearShortcut()
+        }
+    }
 
     LaunchedEffect(systemShare?.id) {
         if (systemShare != null) tab = 1
@@ -162,7 +197,7 @@ fun AppRoot() {
     LaunchedEffect(installUi) {
         val ui = installUi
         if (ui is InstallUi.Done && ui.success) {
-            scope.launch { snackbarHostState.showSnackbar("已安装：${ui.name}") }
+            scope.launch { snackbarHostState.showSnackbar(I18n.t("已安装：%s", ui.name)) }
         }
     }
 
@@ -179,7 +214,7 @@ fun AppRoot() {
         if (files.isEmpty()) return
         scope.launch {
             for (f in files) {
-                InstallCenter.setUi(InstallUi.Busy("准备安装…", f.name))
+                InstallCenter.setUi(InstallUi.Busy(I18n.t("准备安装…"), f.name))
                 val res = ApkInstaller.install(context, f)
                 InstallCenter.setUi(InstallUi.Done(res.success, f.name, res.message))
             }
@@ -202,7 +237,7 @@ fun AppRoot() {
                 val dir = File(context.cacheDir, "local_picks/${System.currentTimeMillis()}").apply { mkdirs() }
                 val files = uriListToFiles(context, uris, dir)
                 if (files.isEmpty()) {
-                    snackbarHostState.showSnackbar("读取所选文件失败")
+                    snackbarHostState.showSnackbar(I18n.t("读取所选文件失败"))
                 } else {
                     startInstall(files)
                 }
@@ -224,8 +259,113 @@ fun AppRoot() {
         peerForFiles = null
         if (uris.isNotEmpty() && peer != null) {
             batchStart = System.currentTimeMillis()
-            batchTitle = "发送文件给 ${peer.name}"
+            batchTitle = I18n.t("发送文件给 %s", peer.name)
             engine.addAndShareUris(uris, listOf(peer.id))
+        }
+    }
+
+    val activeTransferCount = transfers.count {
+        it.status == TransferStatus.DOWNLOADING || it.status == TransferStatus.INSTALLING
+    }
+    val header: @Composable () -> Unit = {
+        AppHeader(
+            subtitle = when (tab) {
+                0 -> I18n.t("提取 · 一键共享")
+                1 -> I18n.t("局域网文件服务")
+                else -> I18n.t("文件 · 接收记录")
+            },
+            deviceName = deviceName,
+            onDeviceClick = { renameDialog = true },
+            onThemeClick = { showTheme = true }
+        )
+    }
+    val tabContent: @Composable () -> Unit = {
+        when (tab) {
+            0 -> AppsScreen(
+                apps = apps,
+                refreshing = refreshing,
+                onRefresh = { reloadApps() },
+                query = query,
+                onQueryChange = { query = it },
+                showSystem = showSystem,
+                onShowSystemChange = { showSystem = it },
+                onSelectApp = { selectedApp = it },
+                onBatchShare = { apps ->
+                    peerPicker = PeerPickerRequest(
+                        kind = "apps",
+                        apps = apps,
+                        title = I18n.t("一键共享 %s 个应用", apps.size)
+                    )
+                }
+            )
+
+            1 -> ShareScreen(
+                sessions = sessions,
+                sharedFiles = sharedFiles,
+                peers = peers,
+                serverPort = serverPort,
+                ips = ips,
+                deviceId = engine.selfId,
+                deviceName = deviceName,
+                onAddFiles = { addSharedPicker.launch(arrayOf("*/*")) },
+                onSendText = { showTextDialog = true },
+                boxes = boxes,
+                onCreateBox = { uris, ttlMs, singleUse -> engine.createBoxFromUris(uris, ttlMs, singleUse) },
+                onRemoveBox = { boxId -> engine.removeBox(boxId) },
+                onRemoveShared = { engine.removeShared(it.token) },
+                onShareFile = {
+                    peerPicker = PeerPickerRequest(kind = "file", files = listOf(it), title = I18n.t("共享文件"))
+                },
+                onSendFilesToPeer = { p ->
+                    peerForFiles = p
+                    sendToPeerPicker.launch(arrayOf("*/*"))
+                },
+                onAddManualPeer = { addPeerDialog = true },
+                onRefreshNearby = { engine.refreshPeers() },
+                onAddPeerFromQr = { raw -> engine.addPeerFromQr(raw) },
+                trustedDevices = trustedDevices,
+                onRemoveTrusted = { engine.removeTrustedDevice(it) },
+                p2pState = p2pState,
+                onP2pDiscover = { engine.startP2pDiscovery() },
+                onP2pStopDiscover = { engine.stopP2pDiscovery() },
+                onP2pConnect = { address, name -> engine.connectP2p(address, name) },
+                onP2pDisconnect = { engine.disconnectP2p() },
+                onCancelSessionFile = { sid, token -> engine.cancelSessionFile(sid, token) },
+                onCancelSessionAll = { sid -> engine.cancelSessionAll(sid) },
+                wide = wide,
+                running = running,
+                onStartService = {
+                    try {
+                        androidx.core.content.ContextCompat.startForegroundService(
+                            context, Intent(context, com.appshare.service.ShareService::class.java)
+                        )
+                    } catch (_: Exception) {
+                    }
+                },
+                pendingAction = pendingShareAction,
+                onActionHandled = {
+                    pendingShareAction = null
+                    app.clearShortcut()
+                }
+            )
+
+            else -> FilesScreen(
+                installUi = installUi,
+                canInstall = canInstall,
+                transfers = transfers,
+                autoDeleteAfterInstall = autoDeleteInstall,
+                onAutoDeleteChange = { engine.setAutoDeleteAfterInstall(it) },
+                onPickInstall = { installPicker.launch(arrayOf("*/*")) },
+                onRetryInstall = { t ->
+                    t.localPath?.let { p -> startInstall(listOf(File(p))) }
+                },
+                onCancelTransfer = { t ->
+                    val sid = t.sessionId
+                    val token = t.token
+                    if (sid != null && token != null) engine.cancelSessionFile(sid, token)
+                },
+                onOpenInstallSettings = { openInstallSettings(context) }
+            )
         }
     }
 
@@ -235,95 +375,38 @@ fun AppRoot() {
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            val active = transfers.count {
-                it.status == TransferStatus.DOWNLOADING || it.status == TransferStatus.INSTALLING
+            if (!wide) {
+                AppBottomBar(
+                    tab = tab,
+                    onSelect = { tab = it },
+                    pendingCount = activeTransferCount,
+                    peerCount = peers.size
+                )
             }
-            AppBottomBar(tab = tab, onSelect = { tab = it }, pendingCount = active, peerCount = peers.size)
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            AppHeader(
-                subtitle = when (tab) {
-                    0 -> "提取 · 一键共享"
-                    1 -> "局域网文件服务"
-                    else -> "文件 · 接收记录"
-                },
-                deviceName = deviceName,
-                onDeviceClick = { renameDialog = true }
-            )
-            Box(Modifier.fillMaxSize()) {
-                when (tab) {
-                    0 -> AppsScreen(
-                        apps = apps,
-                        refreshing = refreshing,
-                        onRefresh = { reloadApps() },
-                        query = query,
-                        onQueryChange = { query = it },
-                        showSystem = showSystem,
-                        onShowSystemChange = { showSystem = it },
-                        onSelectApp = { selectedApp = it },
-                        onBatchShare = { apps ->
-                            peerPicker = PeerPickerRequest(
-                                kind = "apps",
-                                apps = apps,
-                                title = "一键共享 ${apps.size} 个应用"
-                            )
-                        }
-                    )
-
-                    1 -> ShareScreen(
-                        sessions = sessions,
-                        sharedFiles = sharedFiles,
-                        peers = peers,
-                        serverPort = serverPort,
-                        ips = ips,
-                        deviceId = engine.selfId,
-                        deviceName = deviceName,
-                        onAddFiles = { addSharedPicker.launch(arrayOf("*/*")) },
-                        onSendText = { showTextDialog = true },
-                        boxes = boxes,
-                        onCreateBox = { uris, ttlMs, singleUse -> engine.createBoxFromUris(uris, ttlMs, singleUse) },
-                        onRemoveBox = { boxId -> engine.removeBox(boxId) },
-                        onRemoveShared = { engine.removeShared(it.token) },
-                        onShareFile = {
-                            peerPicker = PeerPickerRequest(kind = "file", files = listOf(it), title = "共享文件")
-                        },
-                        onSendFilesToPeer = { p ->
-                            peerForFiles = p
-                            sendToPeerPicker.launch(arrayOf("*/*"))
-                        },
-                        onAddManualPeer = { addPeerDialog = true },
-                        onRefreshNearby = { engine.refreshPeers() },
-                        onAddPeerFromQr = { raw -> engine.addPeerFromQr(raw) },
-                        trustedDevices = trustedDevices,
-                        onRemoveTrusted = { engine.removeTrustedDevice(it) },
-                        p2pState = p2pState,
-                        onP2pDiscover = { engine.startP2pDiscovery() },
-                        onP2pStopDiscover = { engine.stopP2pDiscovery() },
-                        onP2pConnect = { address, name -> engine.connectP2p(address, name) },
-                        onP2pDisconnect = { engine.disconnectP2p() },
-                        onCancelSessionFile = { sid, token -> engine.cancelSessionFile(sid, token) },
-                        onCancelSessionAll = { sid -> engine.cancelSessionAll(sid) }
-                    )
-
-                    else -> FilesScreen(
-                        installUi = installUi,
-                        canInstall = canInstall,
-                        transfers = transfers,
-                        autoDeleteAfterInstall = autoDeleteInstall,
-                        onAutoDeleteChange = { engine.setAutoDeleteAfterInstall(it) },
-                        onPickInstall = { installPicker.launch(arrayOf("*/*")) },
-                        onRetryInstall = { t ->
-                            t.localPath?.let { p -> startInstall(listOf(File(p))) }
-                        },
-                        onCancelTransfer = { t ->
-                            val sid = t.sessionId
-                            val token = t.token
-                            if (sid != null && token != null) engine.cancelSessionFile(sid, token)
-                        },
-                        onOpenInstallSettings = { openInstallSettings(context) }
-                    )
+        if (wide) {
+            Row(Modifier.fillMaxSize().padding(padding)) {
+                AppNavRail(
+                    tab = tab,
+                    onSelect = { tab = it },
+                    pendingCount = activeTransferCount,
+                    peerCount = peers.size
+                )
+                Box(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Column(Modifier.fillMaxHeight().widthIn(max = 1080.dp)) {
+                        header()
+                        Box(Modifier.fillMaxSize()) { tabContent() }
+                    }
                 }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                header()
+                Box(Modifier.fillMaxSize()) { tabContent() }
             }
         }
     }
@@ -334,7 +417,7 @@ fun AppRoot() {
             extracting = extracting,
             onDismiss = { if (!extracting) selectedApp = null },
             onOneClickShare = {
-                peerPicker = PeerPickerRequest(kind = "app", app = item, title = "一键共享 · ${item.label}")
+                peerPicker = PeerPickerRequest(kind = "app", app = item, title = I18n.t("一键共享 · %s", item.label))
                 selectedApp = null
             },
             onExport = { asBundle ->
@@ -355,14 +438,14 @@ fun AppRoot() {
 
     peerPicker?.let { req ->
         val subtitle = when {
-            req.app != null -> "应用 · v${req.app.versionName.ifEmpty { "-" }} · ${formatSize(req.app.sizeBytes)}"
+            req.app != null -> I18n.t("应用 · v%s · %s", req.app.versionName.ifEmpty { "-" }, formatSize(req.app.sizeBytes))
             req.apps.isNotEmpty() -> {
-                val names = req.apps.take(3).joinToString("、") { it.label }
-                val suffix = if (req.apps.size > 3) " 等 ${req.apps.size} 个应用" else " · ${req.apps.size} 个应用"
+                val names = req.apps.take(3).joinToString(I18n.listSep()) { it.label }
+                val suffix = if (req.apps.size > 3) I18n.t(" 等 %s 个应用", req.apps.size) else I18n.t(" · %s 个应用", req.apps.size)
                 names.let { if (it.length > 30) it.take(30) + "…" else it } + suffix
             }
-            req.kind == "text" -> "文本 · ${req.text.orEmpty().length} 字 · ${com.appshare.util.textPreview(req.text.orEmpty(), 24)}"
-            else -> req.files.joinToString("、") { it.name }.let { if (it.length > 42) it.take(42) + "…" else it }
+            req.kind == "text" -> I18n.t("文本 · %s 字 · %s", req.text.orEmpty().length, com.appshare.util.textPreview(req.text.orEmpty(), 24))
+            else -> req.files.joinToString(I18n.listSep()) { it.name }.let { if (it.length > 42) it.take(42) + "…" else it }
         }
         PeerPickerSheet(
             title = req.title,
@@ -410,11 +493,11 @@ fun AppRoot() {
 
     systemShare?.let { req ->
         PeerPickerSheet(
-            title = "分享到附近设备",
+            title = I18n.t("分享到附近设备"),
             subtitle = if (req.uris.isNotEmpty()) {
                 req.title.let { if (it.length > 42) it.take(42) + "…" else it }
             } else {
-                "文本 · " + req.text.orEmpty().replace("\n", " ").take(30)
+                I18n.t("文本 · ") + req.text.orEmpty().replace("\n", " ").take(30)
             },
             peers = peers,
             checkPeer = { PeerCompat(CompatLevel.OK) },
@@ -423,7 +506,7 @@ fun AppRoot() {
             onRefresh = { engine.refreshPeers() },
             onSend = { ids ->
                 batchStart = System.currentTimeMillis()
-                batchTitle = "分享 · ${req.title}"
+                batchTitle = I18n.t("分享 · %s", req.title)
                 engine.sendSystemShare(ids)
             }
         )
@@ -488,7 +571,7 @@ fun AppRoot() {
             onDismiss = { showTextDialog = false },
             onSend = { text ->
                 showTextDialog = false
-                peerPicker = PeerPickerRequest(kind = "text", text = text, title = "发送文本")
+                peerPicker = PeerPickerRequest(kind = "text", text = text, title = I18n.t("发送文本"))
             }
         )
     }
@@ -500,6 +583,14 @@ fun AppRoot() {
                 addPeerDialog = false
                 engine.addManualPeer(host, port)
             }
+        )
+    }
+
+    if (showTheme) {
+        AppearanceDialog(
+            current = themeMode,
+            onSelect = { app.setThemeMode(it) },
+            onDismiss = { showTheme = false }
         )
     }
 

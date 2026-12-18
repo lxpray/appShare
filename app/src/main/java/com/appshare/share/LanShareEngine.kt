@@ -1,5 +1,7 @@
 package com.appshare.share
 
+
+import com.appshare.I18n
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -127,6 +129,10 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     private val started = AtomicBoolean(false)
     private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
 
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running
+
+
     private data class FileEntry(
         val token: String,
         val file: File,
@@ -200,7 +206,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         val list = _trusted.value.filterNot { it.id == id }
         prefs.saveTrusted(list)
         _trusted.value = list
-        _events.tryEmit("已移除信任设备")
+        _events.tryEmit(I18n.t("已移除信任设备"))
     }
 
     private fun challengeKey(p: SharePayload): String = p.fromId.ifBlank { p.fromHost }
@@ -283,6 +289,29 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
 
     private val _sessions = MutableStateFlow<List<TransferSession>>(emptyList())
     val sessions: StateFlow<List<TransferSession>> = _sessions
+
+    private var lastTransferNotifyAt = 0L
+
+    init {
+        scope.launch {
+            while (true) {
+                delay(15_000)
+                pruneBoxes()
+            }
+        }
+        scope.launch {
+            _sessions.collect { list ->
+                val active = list.any { it.status == SessionStatus.WAITING || it.status == SessionStatus.TRANSFERRING }
+                val now = System.currentTimeMillis()
+                if (active && now - lastTransferNotifyAt < 300) return@collect
+                lastTransferNotifyAt = now
+                try {
+                    Notifier.updateTransferNotification(context, list)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
 
     /** 刷新附近设备：立即再广播一次 hello */
     fun refreshPeers(onDone: (() -> Unit)? = null) {
@@ -372,7 +401,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             list.map { t ->
                 if (t.sessionId == sessionId && t.token == token &&
                     (t.status == TransferStatus.DOWNLOADING || t.status == TransferStatus.INSTALLING)
-                ) t.copy(status = TransferStatus.CANCELLED, message = "已取消") else t
+                ) t.copy(status = TransferStatus.CANCELLED, message = I18n.t("已取消")) else t
             }
         }
         val host = runtime.peerHost
@@ -405,7 +434,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             list.map { t ->
                 if (t.sessionId == sessionId &&
                     (t.status == TransferStatus.DOWNLOADING || t.status == TransferStatus.INSTALLING)
-                ) t.copy(status = TransferStatus.CANCELLED, message = "已取消") else t
+                ) t.copy(status = TransferStatus.CANCELLED, message = I18n.t("已取消")) else t
             }
         }
         val host = runtime.peerHost
@@ -427,27 +456,35 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         server = srv
         discovery.start()
         wifiDirect.register()
-        scope.launch {
-            while (true) {
-                delay(15_000)
-                pruneBoxes()
-            }
-        }
-        scope.launch {
-            _sessions.collect { list ->
-                val active = list.any { it.status == SessionStatus.WAITING || it.status == SessionStatus.TRANSFERRING }
-                val now = System.currentTimeMillis()
-                if (active && now - lastTransferNotifyAt < 300) return@collect
-                lastTransferNotifyAt = now
-                try {
-                    Notifier.updateTransferNotification(context, list)
-                } catch (_: Exception) {
-                }
-            }
-        }
+        _running.value = true
     }
 
-    private var lastTransferNotifyAt = 0L
+    /** 停止局域网共享：关闭 HTTP 服务、UDP 发现与 WLAN 直连监听（快捷设置磁贴可一键启停） */
+    fun stop() {
+        if (!started.getAndSet(false)) return
+        try {
+            wifiDirect.disconnect()
+            wifiDirect.unregister()
+        } catch (_: Exception) {
+        }
+        try {
+            discovery.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            server?.stop()
+        } catch (_: Exception) {
+        }
+        server = null
+        serverPort = -1
+        try {
+            multicastLock?.release()
+        } catch (_: Exception) {
+        }
+        multicastLock = null
+        p2pHosts.clear()
+        _running.value = false
+    }
 
     /** 取消当前所有进行中的传输会话（通知栏「全部取消」/ App 内统一取消） */
     fun cancelAllActiveSessions() {
@@ -479,7 +516,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     fun addSharedUris(uris: List<Uri>) {
         scope.launch {
             val added = importSharedUris(uris)
-            if (added.isNotEmpty()) _events.tryEmit("已添加 ${added.size} 个共享文件")
+            if (added.isNotEmpty()) _events.tryEmit(I18n.t("已添加 %s 个共享文件", added.size))
         }
     }
 
@@ -489,7 +526,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             val files = importSharedUris(uris)
             if (files.isEmpty()) return@launch
             val items = files.map { ShareItem(it.token, it.name, it.size, "file") }
-            val title = if (items.size == 1) items[0].name else "${items.size} 个文件"
+            val title = if (items.size == 1) items[0].name else I18n.t("%s 个文件", items.size)
             shareItems(items, title, peerIds)
         }
     }
@@ -501,9 +538,9 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         val t = text?.trim()?.takeIf { it.isNotEmpty() }
         if (uris.isEmpty() && t == null) return
         val title = when {
-            uris.size > 1 -> "${uris.size} 个文件"
-            uris.size == 1 -> names.firstOrNull()?.takeIf { it.isNotBlank() } ?: "文件"
-            else -> "文本"
+            uris.size > 1 -> I18n.t("%s 个文件", uris.size)
+            uris.size == 1 -> names.firstOrNull()?.takeIf { it.isNotBlank() } ?: I18n.t("文件")
+            else -> I18n.t("文本")
         }
         _systemShare.value = SystemShareRequest(System.currentTimeMillis(), uris, names, t, title)
     }
@@ -528,10 +565,10 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 items.add(newTextItem(t))
             }
             if (items.isEmpty()) {
-                _events.tryEmit("没有可分享的内容")
+                _events.tryEmit(I18n.t("没有可分享的内容"))
                 return@launch
             }
-            val title = if (items.size == 1) items[0].name else "${items.size} 个文件"
+            val title = if (items.size == 1) items[0].name else I18n.t("%s 个文件", items.size)
             shareItems(items, title, peerIds)
         }
     }
@@ -554,11 +591,11 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     fun shareText(text: String, peerIds: List<String>) {
         val t = text.trim()
         if (t.isEmpty()) {
-            _events.tryEmit("文本内容为空")
+            _events.tryEmit(I18n.t("文本内容为空"))
             return
         }
         if (t.length > 20000) {
-            _events.tryEmit("文本过长（最多 20000 字）")
+            _events.tryEmit(I18n.t("文本过长（最多 20000 字）"))
             return
         }
         val item = newTextItem(t)
@@ -654,11 +691,11 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     dir.deleteRecursively()
                 } catch (_: Exception) {
                 }
-                _events.tryEmit("没有可放入分享箱的文件")
+                _events.tryEmit(I18n.t("没有可放入分享箱的文件"))
                 return@launch
             }
             val now = System.currentTimeMillis()
-            val title = if (files.size == 1) files[0].name else "${files.size} 个文件"
+            val title = if (files.size == 1) files[0].name else I18n.t("%s 个文件", files.size)
             var created: ShareBox? = null
             synchronized(boxLock) {
                 removeExpiredLocked(now)
@@ -680,7 +717,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 _boxes.value = listOf(box) + _boxes.value
                 saveBoxesLocked()
             }
-            _events.tryEmit("分享箱已创建，取件码 ${created!!.code.chunked(3).joinToString(" ")}")
+            _events.tryEmit(I18n.t("分享箱已创建，取件码 %s", created!!.code.chunked(3).joinToString(" ")))
         }
     }
 
@@ -689,7 +726,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         val removed = synchronized(boxLock) {
             removeBoxLocked(boxId)
         }
-        if (removed) _events.tryEmit("已停止分享箱，取件码已失效")
+        if (removed) _events.tryEmit(I18n.t("已停止分享箱，取件码已失效"))
     }
 
     private fun removeBoxLocked(boxId: String): Boolean {
@@ -723,7 +760,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         val changed = synchronized(boxLock) {
             removeExpiredLocked(System.currentTimeMillis())
         }
-        if (changed) _events.tryEmit("分享箱已过期并自动清理")
+        if (changed) _events.tryEmit(I18n.t("分享箱已过期并自动清理"))
     }
 
     private fun saveBoxesLocked() {
@@ -796,7 +833,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     ShareBox(
                         id = id,
                         code = code,
-                        title = o.optString("title", "分享箱"),
+                        title = o.optString("title", I18n.t("分享箱")),
                         createdAt = o.optLong("createdAt", now),
                         expiresAt = expiresAt,
                         singleUse = o.optBoolean("singleUse", false),
@@ -823,8 +860,12 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         body = msg.toByteArray(Charsets.UTF_8)
     )
 
+    private fun reqLocale(en: Boolean): java.util.Locale =
+        if (en) java.util.Locale.ENGLISH else java.util.Locale.CHINESE
+
     /** 浏览器输入取件码后打开分享箱：返回分享箱信息与文件列表 */
     private fun handleBoxOpen(req: HttpRequest): HttpResponse {
+        val en = wantsEnglish(req)
         val json = try {
             JSONObject(String(req.body, Charsets.UTF_8))
         } catch (_: Exception) {
@@ -834,14 +875,14 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         val box = _boxes.value.firstOrNull { it.code == code }
             ?: return boxJson(
                 JSONObject().put("ok", false).put("error", "invalid")
-                    .put("message", "取件码不正确，或分享箱已停止分享")
+                    .put("message", I18n.t(reqLocale(en), "取件码不正确，或分享箱已停止分享"))
             )
         if (box.expiresAt > 0 && System.currentTimeMillis() >= box.expiresAt) {
             synchronized(boxLock) {
                 removeExpiredLocked(System.currentTimeMillis())
             }
             return boxJson(
-                JSONObject().put("ok", false).put("error", "expired").put("message", "分享箱已过期")
+                JSONObject().put("ok", false).put("error", "expired").put("message", I18n.t(reqLocale(en), "分享箱已过期"))
             )
         }
         val now = System.currentTimeMillis()
@@ -858,7 +899,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         return boxJson(JSONObject().apply {
             put("ok", true)
             put("device", selfName)
-            put("title", box.title)
+            put("title", if (en && box.files.size > 1) I18n.t(reqLocale(true), "%s 个文件", box.files.size) else box.title)
             put("code", box.code)
             put("expiresAt", box.expiresAt)
             put("remainingMs", if (box.expiresAt > 0) (box.expiresAt - now).coerceAtLeast(0) else -1L)
@@ -868,19 +909,19 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     }
 
     /** 分享箱文件下载：必须校验取件码；一次性取件模式下记录已取文件并在全部取完后失效 */
-    private fun handleBoxFile(token: String, query: String, rangeHeader: String?): HttpResponse {
+    private fun handleBoxFile(token: String, query: String, rangeHeader: String?, en: Boolean = false): HttpResponse {
         val code = queryParam(query, "code").orEmpty()
         val box = _boxes.value.firstOrNull { it.code == code }
-            ?: return boxError(404, "取件码不正确，或分享箱已停止分享")
+            ?: return boxError(404, I18n.t(reqLocale(en), "取件码不正确，或分享箱已停止分享"))
         if (box.expiresAt > 0 && System.currentTimeMillis() >= box.expiresAt) {
             synchronized(boxLock) {
                 removeExpiredLocked(System.currentTimeMillis())
             }
-            return boxError(410, "分享箱已过期")
+            return boxError(410, I18n.t(reqLocale(en), "分享箱已过期"))
         }
         val bf = box.files.firstOrNull { it.token == token }
-            ?: return boxError(404, "文件不存在")
-        if (box.singleUse && bf.downloaded) return boxError(410, "该文件已被取走")
+            ?: return boxError(404, I18n.t(reqLocale(en), "文件不存在"))
+        if (box.singleUse && bf.downloaded) return boxError(410, I18n.t(reqLocale(en), "该文件已被取走"))
         return handleFile(token, query, rangeHeader) {
             onBoxFileDownloaded(box.id, token)
         }
@@ -900,7 +941,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             }
         }
         finishedCode?.let {
-            _events.tryEmit("分享箱 ${it.chunked(3).joinToString(" ")} 已全部取件，取件码已失效")
+            _events.tryEmit(I18n.t("分享箱 %s 已全部取件，取件码已失效", it.chunked(3).joinToString(" ")))
         }
     }
 
@@ -925,7 +966,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         return try {
             ApkExtractor.extract(context, packageName, asBundle, exportDir)
         } catch (e: Exception) {
-            _events.tryEmit("提取失败：${e.message}")
+            _events.tryEmit(I18n.t("提取失败：%s", e.message))
             null
         }
     }
@@ -943,7 +984,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 }.filter { !it.second }.map { it.first }
             } else candidates.map { it.id }
             if (allowedIds.isEmpty() && candidates.isNotEmpty()) {
-                _events.tryEmit("所选设备均无法安装该应用，已取消发送")
+                _events.tryEmit(I18n.t("所选设备均无法安装该应用，已取消发送"))
                 return false
             }
             val dir = File(outgoingDir, "app_${System.currentTimeMillis()}")
@@ -966,7 +1007,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             shareItems(listOf(item), extracted.label, allowedIds)
             true
         } catch (e: Exception) {
-            _events.tryEmit("提取应用失败：${e.message}")
+            _events.tryEmit(I18n.t("提取应用失败：%s", e.message))
             false
         }
     }
@@ -993,7 +1034,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 }.filter { it.second }.map { it.first }
             } else emptyList()
             if (allowedIds.isEmpty()) {
-                _events.tryEmit("所选设备无法安装所选应用，已取消发送")
+                _events.tryEmit(I18n.t("所选设备无法安装所选应用，已取消发送"))
                 return false
             }
             val items = ArrayList<ShareItem>()
@@ -1022,14 +1063,14 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 }
             }
             if (items.isEmpty()) {
-                _events.tryEmit("提取应用失败")
+                _events.tryEmit(I18n.t("提取应用失败"))
                 return false
             }
-            val title = if (items.size == 1) (items[0].label ?: items[0].name) else "${items.size} 个应用"
+            val title = if (items.size == 1) (items[0].label ?: items[0].name) else I18n.t("%s 个应用", items.size)
             shareItems(items, title, allowedIds)
             true
         } catch (e: Exception) {
-            _events.tryEmit("批量共享失败：${e.message}")
+            _events.tryEmit(I18n.t("批量共享失败：%s", e.message))
             false
         }
     }
@@ -1053,7 +1094,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     fun shareFiles(files: List<SharedFile>, peerIds: List<String>) {
         if (files.isEmpty()) return
         val items = files.map { ShareItem(it.token, it.name, it.size, "file") }
-        val title = if (items.size == 1) items[0].name else "${items.size} 个文件"
+        val title = if (items.size == 1) items[0].name else I18n.t("%s 个文件", items.size)
         shareItems(items, title, peerIds)
     }
 
@@ -1132,7 +1173,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                             _sessions.update { list ->
                                 list.map { s ->
                                     if (s.id == reqId && s.status == SessionStatus.WAITING)
-                                        s.copy(status = SessionStatus.REJECTED, message = "对方已拒绝") else s
+                                        s.copy(status = SessionStatus.REJECTED, message = I18n.t("对方已拒绝")) else s
                                 }
                             }
                             scheduleRemoveSession(reqId, 2000)
@@ -1142,7 +1183,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                             _sessions.update { list ->
                                 list.map { s ->
                                     if (s.id == reqId && s.status == SessionStatus.WAITING)
-                                        s.copy(status = SessionStatus.FAILED, message = "发送失败") else s
+                                        s.copy(status = SessionStatus.FAILED, message = I18n.t("发送失败")) else s
                                 }
                             }
                             scheduleRemoveSession(reqId, 2000)
@@ -1153,7 +1194,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                             _sessions.update { list ->
                                 list.map { s ->
                                     if (s.id == reqId && s.status == SessionStatus.WAITING)
-                                        s.copy(status = SessionStatus.REJECTED, message = "已取消 PIN 验证") else s
+                                        s.copy(status = SessionStatus.REJECTED, message = I18n.t("已取消 PIN 验证")) else s
                                 }
                             }
                             scheduleRemoveSession(reqId, 2000)
@@ -1199,9 +1240,9 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             val res = ShareClient.ping(host, port)
             if (res != null) {
                 discovery.addManual(host, port, res)
-                _events.tryEmit("已添加设备：${res.name}")
+                _events.tryEmit(I18n.t("已添加设备：%s", res.name))
             } else {
-                _events.tryEmit("连接失败：$host:$port 无响应")
+                _events.tryEmit(I18n.t("连接失败：%s:%s 无响应", host, port))
             }
         }
     }
@@ -1210,7 +1251,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     fun addPeerFromQr(raw: String) {
         val peer = com.appshare.util.QrCodec.parse(raw)
         if (peer == null) {
-            _events.tryEmit("不是 appShare 连接二维码")
+            _events.tryEmit(I18n.t("不是 appShare 连接二维码"))
             return
         }
         addManualPeer(peer.host, peer.port)
@@ -1238,12 +1279,12 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     private fun onP2pConnected(isOwner: Boolean, ownerAddress: String?) {
         scope.launch {
             if (isOwner) {
-                _events.tryEmit("WLAN 直连已建立，等待对方设备就绪…")
+                _events.tryEmit(I18n.t("WLAN 直连已建立，等待对方设备就绪…"))
                 return@launch
             }
             val host = ownerAddress
             if (host.isNullOrBlank()) {
-                _events.tryEmit("WLAN 直连已建立，但未获取到对方地址")
+                _events.tryEmit(I18n.t("WLAN 直连已建立，但未获取到对方地址"))
                 return@launch
             }
             var ping: com.appshare.net.PingResult? = null
@@ -1253,7 +1294,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 delay(500)
             }
             if (ping == null) {
-                _events.tryEmit("WLAN 直连已建立，但对方 appShare 未响应，请确认对方已打开 appShare")
+                _events.tryEmit(I18n.t("WLAN 直连已建立，但对方 appShare 未响应，请确认对方已打开 appShare"))
                 return@launch
             }
             discovery.addManual(host, DEFAULT_HTTP_PORT, ping)
@@ -1267,8 +1308,8 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 delay(400)
             }
             _events.tryEmit(
-                if (announced) "WLAN 直连成功：已连接 ${ping.name}，可直接互传文件"
-                else "WLAN 直连成功：已连接 ${ping.name}（对方可能未及时识别本机）"
+                if (announced) I18n.t("WLAN 直连成功：已连接 %s，可直接互传文件", ping.name)
+                else I18n.t("WLAN 直连成功：已连接 %s（对方可能未及时识别本机）", ping.name)
             )
         }
     }
@@ -1277,7 +1318,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         val hosts = p2pHosts.toList()
         p2pHosts.clear()
         hosts.forEach { discovery.removeManualByHost(it) }
-        if (hosts.isNotEmpty()) _events.tryEmit("WLAN 直连已断开")
+        if (hosts.isNotEmpty()) _events.tryEmit(I18n.t("WLAN 直连已断开"))
     }
 
     /** 直连对端通告本机信息：校验后把对端加入附近设备（组主侧 / 对端主动通告时使用） */
@@ -1298,7 +1339,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 if (ping != null) {
                     discovery.addManual(host, port, ping)
                     p2pHosts.add(host)
-                    _events.tryEmit("WLAN 直连成功：已连接 ${ping.name}，可直接互传文件")
+                    _events.tryEmit(I18n.t("WLAN 直连成功：已连接 %s，可直接互传文件", ping.name))
                 }
             }
         }
@@ -1310,12 +1351,12 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     private fun route(req: HttpRequest): HttpResponse {
         return try {
             when {
-                req.method == "GET" && (req.path == "/" || req.path == "/index.html") -> handleWebIndex()
-                req.method == "GET" && (req.path == "/box" || req.path == "/box/") -> handleBoxPage()
+                req.method == "GET" && (req.path == "/" || req.path == "/index.html") -> handleWebIndex(req)
+                req.method == "GET" && (req.path == "/box" || req.path == "/box/") -> handleBoxPage(req)
                 req.method == "POST" && req.path == "/api/upload" -> handleUpload(req)
                 req.method == "POST" && req.path == "/api/box/open" -> handleBoxOpen(req)
                 req.method == "GET" && req.path.startsWith("/api/box/file/") ->
-                    handleBoxFile(req.path.removePrefix("/api/box/file/"), req.query, req.headers["range"])
+                    handleBoxFile(req.path.removePrefix("/api/box/file/"), req.query, req.headers["range"], wantsEnglish(req))
                 req.method == "GET" && req.path == "/api/ping" ->
                     HttpResponse(body = pingJson().toString().toByteArray(Charsets.UTF_8))
                 req.method == "GET" && req.path == "/api/shared" ->
@@ -1336,14 +1377,27 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
 
     // ---------------- 网页收件箱（电脑浏览器访问） ----------------
 
-    private fun handleWebIndex(): HttpResponse = HttpResponse(
+    /** 浏览器首选语言为英文时返回英文页面（中文优先则返回中文） */
+    private fun wantsEnglish(req: HttpRequest): Boolean {
+        val h = req.headers["accept-language"] ?: return false
+        for (part in h.split(",")) {
+            val tag = part.trim().substringBefore(";").trim().lowercase()
+            if (tag.isEmpty()) continue
+            if (tag.startsWith("zh")) return false
+            if (tag.startsWith("en")) return true
+            return false
+        }
+        return false
+    }
+
+    private fun handleWebIndex(req: HttpRequest): HttpResponse = HttpResponse(
         contentType = "text/html; charset=utf-8",
-        body = WebInbox.html(selfName).toByteArray(Charsets.UTF_8)
+        body = WebInbox.html(selfName, wantsEnglish(req)).toByteArray(Charsets.UTF_8)
     )
 
-    private fun handleBoxPage(): HttpResponse = HttpResponse(
+    private fun handleBoxPage(req: HttpRequest): HttpResponse = HttpResponse(
         contentType = "text/html; charset=utf-8",
-        body = com.appshare.web.BoxWeb.html(selfName).toByteArray(Charsets.UTF_8)
+        body = com.appshare.web.BoxWeb.html(selfName, wantsEnglish(req)).toByteArray(Charsets.UTF_8)
     )
 
     private fun handleUpload(req: HttpRequest): HttpResponse {
@@ -1354,10 +1408,10 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         )
         val name = sanitizeFileName(queryParam(req.query, "name") ?: "upload.bin")
         val length = req.bodyLength
-        if (length <= 0) return errorResp(400, "文件为空")
+        if (length <= 0) return errorResp(400, I18n.t("文件为空"))
         try {
             val stat = android.os.StatFs(receivedDir.absolutePath)
-            if (stat.availableBytes < length + 32L * 1024 * 1024) return errorResp(507, "手机存储空间不足")
+            if (stat.availableBytes < length + 32L * 1024 * 1024) return errorResp(507, I18n.t("手机存储空间不足"))
         } catch (_: Exception) {
         }
         val dest = uniqueFile(receivedDir, name)
@@ -1373,28 +1427,28 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         out.write(buf, 0, n)
                         remain -= n
                     }
-                    if (remain > 0) throw java.io.IOException("上传中断")
+                    if (remain > 0) throw java.io.IOException(I18n.t("上传中断"))
                 } else {
                     out.write(req.body)
                 }
             }
             val size = dest.length()
-            if (size < length) throw java.io.IOException("上传不完整")
+            if (size < length) throw java.io.IOException(I18n.t("上传不完整"))
             saveToDownloads(dest, dest.name)
             addTransfer(
                 TransferItem(
                     id = UUID.randomUUID().toString(),
                     name = dest.name,
                     kind = "file",
-                    peerName = "网页上传",
+                    peerName = I18n.t("网页上传"),
                     totalBytes = size,
                     bytes = size,
                     status = TransferStatus.SAVED,
-                    message = "已保存到 下载/appShare",
+                    message = I18n.t("已保存到 下载/appShare"),
                     localPath = dest.absolutePath
                 )
             )
-            _events.tryEmit("已接收网页上传：${dest.name}")
+            _events.tryEmit(I18n.t("已接收网页上传：%s", dest.name))
             HttpResponse(
                 contentType = "application/json; charset=utf-8",
                 body = JSONObject().put("ok", true).put("name", dest.name).put("size", size)
@@ -1405,7 +1459,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                 dest.delete()
             } catch (_: Exception) {
             }
-            errorResp(500, e.message ?: "上传失败")
+            errorResp(500, e.message ?: I18n.t("上传失败"))
         }
     }
 
@@ -1715,7 +1769,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             list.map { t ->
                 val match = t.sessionId == sid && (all || t.token == token)
                 if (match && (t.status == TransferStatus.DOWNLOADING || t.status == TransferStatus.INSTALLING)) {
-                    t.copy(status = TransferStatus.CANCELLED, message = "对方已取消")
+                    t.copy(status = TransferStatus.CANCELLED, message = I18n.t("对方已取消"))
                 } else t
             }
         }
@@ -1777,7 +1831,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     _incoming.value = null
                     Notifier.cancelIncoming(context)
                 }
-                _events.tryEmit("${payload.fromName} PIN 验证失败次数过多，已拒绝")
+                _events.tryEmit(I18n.t("%s PIN 验证失败次数过多，已拒绝", payload.fromName))
                 return jsonResponse(JSONObject().put("accepted", false).put("pinRequired", false).put("reason", "too many attempts"))
             }
             return jsonResponse(JSONObject().put("accepted", false).put("pinRequired", true).put("pinError", true))
@@ -1860,7 +1914,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
             key = encKey
         }
         runtimes[sid] = runtime
-        val title = if (p.items.size == 1) (p.items[0].label ?: p.items[0].name) else "${p.items.size} 个文件"
+        val title = if (p.items.size == 1) (p.items[0].label ?: p.items[0].name) else I18n.t("%s 个文件", p.items.size)
         addSession(
             TransferSession(
                 id = sid,
@@ -1894,9 +1948,9 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                                 else -> TransferStatus.FAILED
                             },
                             message = when {
-                                cancelledBeforeStart -> "已取消"
-                                ok -> "已保存文本"
-                                else -> "文本内容为空"
+                                cancelledBeforeStart -> I18n.t("已取消")
+                                ok -> I18n.t("已保存文本")
+                                else -> I18n.t("文本内容为空")
                             },
                             sessionId = sid, token = item.token,
                             text = if (ok) body else null
@@ -1906,7 +1960,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         cancelledBeforeStart -> markSessionFile(sid, item.token, FileTransferState.CANCELLED)
                         ok -> {
                             markSessionFile(sid, item.token, FileTransferState.DONE, bytes = size)
-                            _events.tryEmit("已收到文本")
+                            _events.tryEmit(I18n.t("已收到文本"))
                         }
                         else -> markSessionFile(sid, item.token, FileTransferState.FAILED)
                     }
@@ -1918,7 +1972,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         packageName = item.packageName, versionName = item.versionName,
                         peerName = p.fromName, totalBytes = item.size,
                         status = if (cancelledBeforeStart) TransferStatus.CANCELLED else TransferStatus.DOWNLOADING,
-                        message = if (cancelledBeforeStart) "已取消" else null,
+                        message = if (cancelledBeforeStart) I18n.t("已取消") else null,
                         sessionId = sid, token = item.token,
                         encrypted = encKey != null
                     )
@@ -1967,7 +2021,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                                                 bytes = got,
                                                 totalBytes = if (totalKnown > 0) totalKnown else it.totalBytes,
                                                 speedBps = spd,
-                                                message = if (attempt > 1) "正在续传…" else it.message
+                                                message = if (attempt > 1) I18n.t("正在续传…") else it.message
                                             )
                                         }
                                     }
@@ -1999,7 +2053,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                                 }
                             }
                             updateTransfer(id) {
-                                it.copy(message = "连接中断，正在续传…")
+                                it.copy(message = I18n.t("连接中断，正在续传…"))
                             }
                             delay(1000)
                         }
@@ -2025,7 +2079,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     markSessionFile(sid, item.token, FileTransferState.DONE, bytes = if (item.size > 0) item.size else downloaded)
                     saveToDownloads(dest, safeName)
                     if (item.kind == "app") {
-                        updateTransfer(id) { it.copy(status = TransferStatus.INSTALLING, message = "正在安装…") }
+                        updateTransfer(id) { it.copy(status = TransferStatus.INSTALLING, message = I18n.t("正在安装…")) }
                         val res = ApkInstaller.install(context, dest)
                         if (res.success && prefs.autoDeleteAfterInstall) {
                             // 安装成功后自动清理安装包（缓存副本 + 下载目录副本）
@@ -2037,11 +2091,11 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                             updateTransfer(id) {
                                 it.copy(
                                     status = TransferStatus.INSTALLED,
-                                    message = "已安装 · 已自动删除安装包",
+                                    message = I18n.t("已安装 · 已自动删除安装包"),
                                     localPath = null
                                 )
                             }
-                            InstallCenter.setUi(InstallUi.Done(true, item.label ?: item.name, res.message + "，已自动删除安装包"))
+                            InstallCenter.setUi(InstallUi.Done(true, item.label ?: item.name, res.message + I18n.t("，已自动删除安装包")))
                         } else {
                             updateTransfer(id) {
                                 it.copy(
@@ -2050,16 +2104,16 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                                 )
                             }
                             InstallCenter.setUi(InstallUi.Done(res.success, item.label ?: item.name, res.message))
-                            if (!res.success) _events.tryEmit("安装失败：${res.message}")
+                            if (!res.success) _events.tryEmit(I18n.t("安装失败：%s", res.message))
                         }
                     } else {
                         updateTransfer(id) {
                             it.copy(
                                 status = TransferStatus.SAVED,
-                                message = if (encKey != null) "已保存到 下载/appShare · 已加密传输" else "已保存到 下载/appShare"
+                                message = if (encKey != null) I18n.t("已保存到 下载/appShare · 已加密传输") else I18n.t("已保存到 下载/appShare")
                             )
                         }
-                        _events.tryEmit("已接收文件：${item.name}")
+                        _events.tryEmit(I18n.t("已接收文件：%s", item.name))
                     }
                 } catch (_: DownloadCancelledException) {
                     clearSpeed("r:$id")
@@ -2067,7 +2121,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     dest.delete()
                     part.delete()
                     updateTransfer(id) {
-                        it.copy(status = TransferStatus.CANCELLED, message = "已取消", localPath = null, speedBps = 0)
+                        it.copy(status = TransferStatus.CANCELLED, message = I18n.t("已取消"), localPath = null, speedBps = 0)
                     }
                     markSessionFile(sid, item.token, FileTransferState.CANCELLED)
                 } catch (e: Exception) {
@@ -2079,15 +2133,15 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                         dest.delete()
                         part.delete()
                         updateTransfer(id) {
-                            it.copy(status = TransferStatus.CANCELLED, message = "对方已取消", localPath = null, speedBps = 0)
+                            it.copy(status = TransferStatus.CANCELLED, message = I18n.t("对方已取消"), localPath = null, speedBps = 0)
                         }
                         markSessionFile(sid, item.token, FileTransferState.CANCELLED)
                     } else {
                         updateTransfer(id) {
-                            it.copy(status = TransferStatus.FAILED, message = e.message ?: "接收失败", speedBps = 0)
+                            it.copy(status = TransferStatus.FAILED, message = e.message ?: I18n.t("接收失败"), speedBps = 0)
                         }
                         markSessionFile(sid, item.token, FileTransferState.FAILED)
-                        _events.tryEmit("接收失败：${e.message}")
+                        _events.tryEmit(I18n.t("接收失败：%s", e.message))
                     }
                 }
             }

@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">appShare</string>
+
+    <string name="shortcut_send_text">发送文本</string>
+    <string name="shortcut_send_text_long">发送文本给附近设备</string>
+    <string name="shortcut_open_web">电脑收件箱</string>
+    <string name="shortcut_open_web_long">在电脑浏览器打开收件箱</string>
+    <string name="shortcut_wifi_direct">WLAN 直连</string>
+    <string name="shortcut_wifi_direct_long">免路由器直连另一台手机</string>
+
+    <string name="tile_label">appShare 互传</string>
 </resources>

@@ -1,5 +1,7 @@
 package com.appshare.ui
 
+
+import com.appshare.I18n
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,9 +83,9 @@ fun WifiDirectDialog(
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("WLAN 直连", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(I18n.t("WLAN 直连"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "无需路由器 · 两台手机点对点直连互传",
+                            I18n.t("无需路由器 · 两台手机点对点直连互传"),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -91,7 +93,7 @@ fun WifiDirectDialog(
                     IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                         Icon(
                             Icons.Rounded.Close,
-                            contentDescription = "关闭",
+                            contentDescription = I18n.t("关闭"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
@@ -100,13 +102,13 @@ fun WifiDirectDialog(
                 Spacer(Modifier.height(14.dp))
                 when {
                     !state.supported -> {
-                        P2pNotice("此设备不支持 WLAN 直连", "可以改用同一 Wi-Fi、手机热点或「我的二维码」连接")
+                        P2pNotice(I18n.t("此设备不支持 WLAN 直连"), I18n.t("可以改用同一 Wi-Fi、手机热点或「我的二维码」连接"))
                     }
 
                     needsPermission -> {
                         P2pNotice(
-                            "需要「附近设备 / 位置信息」权限",
-                            "搜索 WLAN 直连设备需要该权限，仅用于发现附近设备并建立点对点连接，不会采集或上传位置信息"
+                            I18n.t("需要「附近设备 / 位置信息」权限"),
+                            I18n.t("搜索 WLAN 直连设备需要该权限，仅用于发现附近设备并建立点对点连接，不会采集或上传位置信息")
                         )
                         Spacer(Modifier.height(10.dp))
                         Button(
@@ -114,11 +116,11 @@ fun WifiDirectDialog(
                             modifier = Modifier.fillMaxWidth().height(46.dp),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text("授予权限")
+                            Text(I18n.t("授予权限"))
                         }
                         Spacer(Modifier.height(2.dp))
                         TextButton(onClick = onOpenAppSettings, modifier = Modifier.fillMaxWidth()) {
-                            Text("已永久拒绝？前往应用设置手动开启", fontSize = 11.sp)
+                            Text(I18n.t("已永久拒绝？前往应用设置手动开启"), fontSize = 11.sp)
                         }
                     }
 
@@ -138,7 +140,7 @@ fun WifiDirectDialog(
                     modifier = Modifier.fillMaxWidth().height(44.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("关闭")
+                    Text(I18n.t("关闭"))
                 }
             }
         }
@@ -162,18 +164,18 @@ private fun ConnectedContent(state: P2pState, onDisconnect: () -> Unit) {
                 modifier = Modifier.size(20.dp)
             )
             Spacer(Modifier.width(6.dp))
-            Text("WLAN 直连已建立", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(I18n.t("WLAN 直连已建立"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            if (state.isOwner) "本机为热点端（对方连接本机）" else "本机为连接端（已连接对方热点）",
+            if (state.isOwner) I18n.t("本机为热点端（对方连接本机）") else I18n.t("本机为连接端（已连接对方热点）"),
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (state.ownName.isNotBlank()) {
             Spacer(Modifier.height(2.dp))
             Text(
-                "本机直连名称：${state.ownName}",
+                I18n.t("本机直连名称：%s", state.ownName),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -181,7 +183,7 @@ private fun ConnectedContent(state: P2pState, onDisconnect: () -> Unit) {
     }
     Spacer(Modifier.height(10.dp))
     Text(
-        "双方会自动加入彼此的「附近设备」列表，关闭本窗口后直接点对方设备即可发送文件、应用或文本。",
+        I18n.t("双方会自动加入彼此的「附近设备」列表，关闭本窗口后直接点对方设备即可发送文件、应用或文本。"),
         fontSize = 12.sp,
         lineHeight = 17.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -192,7 +194,7 @@ private fun ConnectedContent(state: P2pState, onDisconnect: () -> Unit) {
         modifier = Modifier.fillMaxWidth().height(44.dp),
         shape = RoundedCornerShape(14.dp)
     ) {
-        Text("断开直连", color = MaterialTheme.colorScheme.error)
+        Text(I18n.t("断开直连"), color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -205,14 +207,14 @@ private fun SearchContent(
     onOpenLocationSettings: () -> Unit
 ) {
     if (!state.enabled) {
-        P2pNotice("系统 WLAN 未开启", "请先打开 WLAN，再回到这里搜索附近的直连设备；也可以改用手机热点或同一 Wi-Fi")
+        P2pNotice(I18n.t("系统 WLAN 未开启"), I18n.t("请先打开 WLAN，再回到这里搜索附近的直连设备；也可以改用手机热点或同一 Wi-Fi"))
         Spacer(Modifier.height(10.dp))
         Button(
             onClick = onOpenWifiSettings,
             modifier = Modifier.fillMaxWidth().height(46.dp),
             shape = RoundedCornerShape(14.dp)
         ) {
-            Text("打开 WLAN 设置")
+            Text(I18n.t("打开 WLAN 设置"))
         }
         return
     }
@@ -229,9 +231,9 @@ private fun SearchContent(
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.2.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("正在搜索附近设备…", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(I18n.t("正在搜索附近设备…"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        "请让对方打开 appShare →「共享」→「WLAN 直连」并保持页面打开",
+                        I18n.t("请让对方打开 appShare →「共享」→「WLAN 直连」并保持页面打开"),
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -240,7 +242,7 @@ private fun SearchContent(
             }
         } else {
             Text(
-                "点下方按钮搜索附近已开启 WLAN 直连的设备",
+                I18n.t("点下方按钮搜索附近已开启 WLAN 直连的设备"),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -260,7 +262,7 @@ private fun SearchContent(
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(8.dp))
             Text(
-                state.message ?: "正在建立直连…",
+                state.message ?: I18n.t("正在建立直连…"),
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 modifier = Modifier.weight(1f)
@@ -272,20 +274,20 @@ private fun SearchContent(
         Spacer(Modifier.height(8.dp))
         Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, lineHeight = 17.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (err.contains("位置")) {
+            if (err.contains(I18n.t("位置"))) {
                 TextButton(
                     onClick = onOpenLocationSettings,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Text("开启位置信息", fontSize = 12.sp)
+                    Text(I18n.t("开启位置信息"), fontSize = 12.sp)
                 }
             }
-            if (err.contains("WLAN") || err.contains("权限")) {
+            if (err.contains("WLAN") || err.contains(I18n.t("权限"))) {
                 TextButton(
                     onClick = onOpenWifiSettings,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Text("打开 WLAN 设置", fontSize = 12.sp)
+                    Text(I18n.t("打开 WLAN 设置"), fontSize = 12.sp)
                 }
             }
         }
@@ -301,7 +303,7 @@ private fun SearchContent(
     if (state.devices.isNotEmpty()) {
         Spacer(Modifier.height(10.dp))
         Text(
-            "发现的设备（${state.devices.size}）",
+            I18n.t("发现的设备（%s）", state.devices.size),
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -326,10 +328,10 @@ private fun SearchContent(
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(14.dp)
         ) {
-            Text("还没有发现设备", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(I18n.t("还没有发现设备"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "1. 确认对方已打开 appShare，并进入「共享 → WLAN 直连」\n2. 两台手机的 WLAN 均已开启\n3. 点下方「重新搜索」",
+                I18n.t("1. 确认对方已打开 appShare，并进入「共享 → WLAN 直连」\n2. 两台手机的 WLAN 均已开启\n3. 点下方「重新搜索」"),
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -351,23 +353,23 @@ private fun SearchContent(
                 color = MaterialTheme.colorScheme.onPrimary
             )
             Spacer(Modifier.width(6.dp))
-            Text("搜索中…")
+            Text(I18n.t("搜索中…"))
         } else {
             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(4.dp))
-            Text(if (state.devices.isEmpty()) "搜索附近设备" else "重新搜索")
+            Text(if (state.devices.isEmpty()) I18n.t("搜索附近设备") else I18n.t("重新搜索"))
         }
     }
     Spacer(Modifier.height(8.dp))
     Text(
-        "连接时系统可能弹出确认框，请点「同意」；若失败可重试，或改用同一 Wi-Fi / 热点。",
+        I18n.t("连接时系统可能弹出确认框，请点「同意」；若失败可重试，或改用同一 Wi-Fi / 热点。"),
         fontSize = 10.5.sp,
         lineHeight = 15.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     Spacer(Modifier.height(2.dp))
     TextButton(onClick = onOpenWifiSettings, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
-        Text("打开系统 WLAN 设置", fontSize = 11.sp)
+        Text(I18n.t("打开系统 WLAN 设置"), fontSize = 11.sp)
     }
 }
 
@@ -424,7 +426,7 @@ private fun P2pDeviceRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(4.dp))
-                Text("连接中…", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                Text(I18n.t("连接中…"), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             }
         } else {
             Button(
@@ -434,7 +436,7 @@ private fun P2pDeviceRow(
                 modifier = Modifier.height(36.dp),
                 shape = RoundedCornerShape(50)
             ) {
-                Text("连接", fontSize = 12.sp)
+                Text(I18n.t("连接"), fontSize = 12.sp)
             }
         }
     }

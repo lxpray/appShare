@@ -33,4 +33,12 @@ class ShareService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try {
+            (application as App).engine.stop()
+        } catch (_: Exception) {
+        }
+    }
 }
