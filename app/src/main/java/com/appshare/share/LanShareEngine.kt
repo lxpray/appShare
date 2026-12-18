@@ -111,6 +111,16 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
     )
     val peers: StateFlow<List<Peer>> = discovery.peers
 
+    // ---------------- 免路由器直连：WLAN 直连（Wi-Fi Direct） ----------------
+    private val p2pHosts: MutableSet<String> =
+        java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    val wifiDirect = com.appshare.net.WifiDirectManager(
+        context.applicationContext,
+        onConnected = { isOwner, ownerAddress -> onP2pConnected(isOwner, ownerAddress) },
+        onDisconnected = { onP2pDisconnected() }
+    )
+    val p2pState: StateFlow<com.appshare.net.P2pState> = wifiDirect.state
+
     private var server: HttpFileServer? = null
     private val started = AtomicBoolean(false)
     private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
@@ -408,6 +418,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         serverPort = srv.start(DEFAULT_HTTP_PORT)
         server = srv
         discovery.start()
+        wifiDirect.register()
         scope.launch {
             _sessions.collect { list ->
                 val active = list.any { it.status == SessionStatus.WAITING || it.status == SessionStatus.TRANSFERRING }
@@ -906,6 +917,95 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
         addManualPeer(peer.host, peer.port)
     }
 
+    // ---------------- 免路由器直连（WLAN 直连） ----------------
+
+    fun startP2pDiscovery() {
+        wifiDirect.startDiscovery()
+    }
+
+    fun stopP2pDiscovery() {
+        wifiDirect.stopDiscovery()
+    }
+
+    fun connectP2p(address: String, name: String) {
+        wifiDirect.connect(address, name)
+    }
+
+    fun disconnectP2p() {
+        wifiDirect.disconnect()
+    }
+
+    /** 直连组网成功：连接端把组主加为附近设备并通告自己；组主等待对方通告 */
+    private fun onP2pConnected(isOwner: Boolean, ownerAddress: String?) {
+        scope.launch {
+            if (isOwner) {
+                _events.tryEmit("WLAN 直连已建立，等待对方设备就绪…")
+                return@launch
+            }
+            val host = ownerAddress
+            if (host.isNullOrBlank()) {
+                _events.tryEmit("WLAN 直连已建立，但未获取到对方地址")
+                return@launch
+            }
+            var ping: com.appshare.net.PingResult? = null
+            for (i in 0 until 8) {
+                ping = ShareClient.ping(host, DEFAULT_HTTP_PORT, 1500)
+                if (ping != null) break
+                delay(500)
+            }
+            if (ping == null) {
+                _events.tryEmit("WLAN 直连已建立，但对方 appShare 未响应，请确认对方已打开 appShare")
+                return@launch
+            }
+            discovery.addManual(host, DEFAULT_HTTP_PORT, ping)
+            p2pHosts.add(host)
+            var announced = false
+            for (i in 0 until 5) {
+                if (ShareClient.announce(host, DEFAULT_HTTP_PORT, pingJson(), 2000)) {
+                    announced = true
+                    break
+                }
+                delay(400)
+            }
+            _events.tryEmit(
+                if (announced) "WLAN 直连成功：已连接 ${ping.name}，可直接互传文件"
+                else "WLAN 直连成功：已连接 ${ping.name}（对方可能未及时识别本机）"
+            )
+        }
+    }
+
+    private fun onP2pDisconnected() {
+        val hosts = p2pHosts.toList()
+        p2pHosts.clear()
+        hosts.forEach { discovery.removeManualByHost(it) }
+        if (hosts.isNotEmpty()) _events.tryEmit("WLAN 直连已断开")
+    }
+
+    /** 直连对端通告本机信息：校验后把对端加入附近设备（组主侧 / 对端主动通告时使用） */
+    private fun handleAnnounce(req: HttpRequest): HttpResponse {
+        val json = try {
+            JSONObject(String(req.body, Charsets.UTF_8))
+        } catch (_: Exception) {
+            null
+        }
+        if (json == null || json.optString("app") != "appShare") {
+            return HttpResponse(code = 400, body = "{\"error\":\"bad request\"}".toByteArray())
+        }
+        val host = req.remoteHost
+        val port = json.optInt("port", DEFAULT_HTTP_PORT).let { if (it in 1..65535) it else DEFAULT_HTTP_PORT }
+        if (host.isNotBlank()) {
+            scope.launch {
+                val ping = ShareClient.ping(host, port, 2500)
+                if (ping != null) {
+                    discovery.addManual(host, port, ping)
+                    p2pHosts.add(host)
+                    _events.tryEmit("WLAN 直连成功：已连接 ${ping.name}，可直接互传文件")
+                }
+            }
+        }
+        return jsonResponse(JSONObject().put("ok", true))
+    }
+
     // ---------------- HTTP 服务路由 ----------------
 
     private fun route(req: HttpRequest): HttpResponse {
@@ -921,6 +1021,7 @@ class LanShareEngine(private val context: Context, private val prefs: Prefs) {
                     HttpResponse(body = appInfoJson(req.query).toString().toByteArray(Charsets.UTF_8))
                 req.method == "POST" && req.path == "/api/share" -> handleShare(req)
                 req.method == "POST" && req.path == "/api/cancel" -> handleCancel(req)
+                req.method == "POST" && req.path == "/api/announce" -> handleAnnounce(req)
                 req.method == "GET" && req.path.startsWith("/api/file/") ->
                     handleFile(req.path.removePrefix("/api/file/"), req.query, req.headers["range"])
                 else -> HttpResponse(code = 404, body = "{\"error\":\"not found\"}".toByteArray())

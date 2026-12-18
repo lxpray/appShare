@@ -322,6 +322,31 @@ object ShareClient {
         return m.groupValues[3].toLongOrNull()
     }
 
+    /** WLAN 直连建立后向组主通告本机信息（供组主把本机加入附近设备）；返回是否送达 */
+    fun announce(host: String, port: Int, info: JSONObject, timeoutMs: Int = 3000): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("http://$host:$port/api/announce").openConnection() as HttpURLConnection).apply {
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            val bytes = info.toString().toByteArray(Charsets.UTF_8)
+            conn.setFixedLengthStreamingMode(bytes.size)
+            conn.outputStream.use { it.write(bytes) }
+            conn.responseCode == 200
+        } catch (_: Exception) {
+            false
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     /** 通知对端取消某会话的单个文件或整个会话（发送端/接收端双向使用） */
     fun cancel(host: String, port: Int, sid: String, token: String? = null, all: Boolean = false) {
         if (host.isBlank() || port <= 0) return

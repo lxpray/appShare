@@ -110,6 +110,7 @@ fun AppRoot() {
     val pinPrompt by engine.pinPrompt.collectAsState()
     val trustedDevices by engine.trustedDevices.collectAsState()
     val autoDeleteInstall by engine.autoDeleteAfterInstall.collectAsState()
+    val p2pState by engine.p2pState.collectAsState()
     val ips = remember { NetUtils.netInfo().ips }
     val serverPort = engine.serverPort
 
@@ -292,6 +293,11 @@ fun AppRoot() {
                         onAddPeerFromQr = { raw -> engine.addPeerFromQr(raw) },
                         trustedDevices = trustedDevices,
                         onRemoveTrusted = { engine.removeTrustedDevice(it) },
+                        p2pState = p2pState,
+                        onP2pDiscover = { engine.startP2pDiscovery() },
+                        onP2pStopDiscover = { engine.stopP2pDiscovery() },
+                        onP2pConnect = { address, name -> engine.connectP2p(address, name) },
+                        onP2pDisconnect = { engine.disconnectP2p() },
                         onCancelSessionFile = { sid, token -> engine.cancelSessionFile(sid, token) },
                         onCancelSessionAll = { sid -> engine.cancelSessionAll(sid) }
                     )

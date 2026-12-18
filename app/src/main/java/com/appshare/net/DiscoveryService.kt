@@ -64,6 +64,20 @@ class DiscoveryService(
         publish()
     }
 
+    /** 移除某个地址对应的手工设备（WLAN 直连断开时清理） */
+    fun removeManualByHost(host: String) {
+        var changed = false
+        val it = peerMap.entries.iterator()
+        while (it.hasNext()) {
+            val p = it.next().value
+            if (p.manual && p.host == host) {
+                it.remove()
+                changed = true
+            }
+        }
+        if (changed) publish()
+    }
+
     /** 立即广播一次 hello 并顺带探测已知手工地址，用于「刷新附近设备」按钮 */
     fun refreshNow(onDone: (() -> Unit)? = null) {
         scope.launch {

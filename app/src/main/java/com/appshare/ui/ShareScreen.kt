@@ -1,7 +1,11 @@
 package com.appshare.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Upload
@@ -80,6 +85,7 @@ import com.appshare.model.SharedFile
 import com.appshare.model.TransferDir
 import com.appshare.model.TransferSession
 import com.appshare.model.TrustedDevice
+import com.appshare.net.P2pState
 import com.appshare.util.DeviceCaps
 import com.appshare.util.QrCodec
 import com.appshare.util.formatEta
@@ -106,6 +112,11 @@ fun ShareScreen(
     onAddPeerFromQr: (String) -> Unit,
     trustedDevices: List<TrustedDevice>,
     onRemoveTrusted: (String) -> Unit,
+    p2pState: P2pState,
+    onP2pDiscover: () -> Unit,
+    onP2pStopDiscover: () -> Unit,
+    onP2pConnect: (String, String) -> Unit,
+    onP2pDisconnect: () -> Unit,
     onCancelSessionFile: (String, String) -> Unit,
     onCancelSessionAll: (String) -> Unit,
 ) {
@@ -126,6 +137,63 @@ fun ShareScreen(
             showScanner = true
         } else {
             cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+    // ---- WLAN 直连 ----
+    var showP2p by remember { mutableStateOf(false) }
+    val p2pPermissions = remember {
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Android 13+ 需要「附近设备」；部分系统（如小米）搜索 WLAN 直连仍要求精确定位权限
+            arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.ACCESS_FINE_LOCATION)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+    val p2pHasPermission = p2pPermissions.all {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+    val p2pPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val granted = p2pPermissions.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        if (granted) {
+            showP2p = true
+            onP2pDiscover()
+        } else {
+            showP2p = true
+            Toast.makeText(context, "需要授予权限才能搜索 WLAN 直连设备", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val openP2p = {
+        if (p2pPermissions.all {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            }
+        ) {
+            showP2p = true
+            onP2pDiscover()
+        } else {
+            p2pPermLauncher.launch(p2pPermissions)
+        }
+    }
+    val openWifiSettings = {
+        try {
+            context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+        }
+    }
+    val openLocationSettings = {
+        try {
+            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+        }
+    }
+    val openAppSettings = {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
         }
     }
     LaunchedEffect(nearbyRefreshing) {
@@ -150,7 +218,8 @@ fun ShareScreen(
                 onShowQr = { showMyQr = true },
                 onScan = { openScanner() },
                 trustedCount = trustedDevices.size,
-                onShowTrusted = { showTrusted = true }
+                onShowTrusted = { showTrusted = true },
+                onWifiDirect = { openP2p() }
             )
         }
         if (activeSessions.isNotEmpty()) {
@@ -246,6 +315,23 @@ fun ShareScreen(
             devices = trustedDevices,
             onRemove = { onRemoveTrusted(it.id) },
             onDismiss = { showTrusted = false }
+        )
+    }
+    if (showP2p) {
+        WifiDirectDialog(
+            state = p2pState,
+            needsPermission = !p2pHasPermission,
+            onRequestPermission = { p2pPermLauncher.launch(p2pPermissions) },
+            onStartDiscover = onP2pDiscover,
+            onConnect = { d -> onP2pConnect(d.address, d.name) },
+            onDisconnect = onP2pDisconnect,
+            onOpenWifiSettings = openWifiSettings,
+            onOpenLocationSettings = openLocationSettings,
+            onOpenAppSettings = openAppSettings,
+            onDismiss = {
+                showP2p = false
+                onP2pStopDiscover()
+            }
         )
     }
     if (showScanner) {
@@ -516,7 +602,8 @@ private fun ServiceCard(
     onShowQr: () -> Unit,
     onScan: () -> Unit,
     trustedCount: Int,
-    onShowTrusted: () -> Unit
+    onShowTrusted: () -> Unit,
+    onWifiDirect: () -> Unit
 ) {
     Box(
         Modifier
@@ -627,6 +714,23 @@ private fun ServiceCard(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
+                }
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.2f))
+                        .clickable { onWifiDirect() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Sensors,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("WLAN 直连", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
